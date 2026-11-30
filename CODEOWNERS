@@ -1,0 +1,8 @@
+# Smart contracts, including interfaces, adapters, and market wrappers.
+/src/contracts/ @naddison36 @shahthepro @clement-ux
+
+# Workflows, local actions, and GitHub configuration.
+/.github/ @naddison36 @shahthepro @clement-ux
+
+# Protect the ownership rules themselves.
+/CODEOWNERS @naddison36 @shahthepro @clement-ux
