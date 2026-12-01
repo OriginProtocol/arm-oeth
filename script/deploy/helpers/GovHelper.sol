@@ -185,6 +185,8 @@ library GovHelper {
     /// @dev Executes the full proposal flow: create → vote → queue → execute.
     ///      Uses vm.prank to impersonate the governance multisig.
     ///      Manipulates block number and timestamp to bypass voting delays.
+    ///      Defeated proposals are resubmitted with a distinct description on the fork,
+    ///      preserving their actions while generating a new proposal ID.
     ///
     ///      Lifecycle stages:
     ///      1. Pending: Proposal created, waiting for voting delay
@@ -208,6 +210,16 @@ library GovHelper {
 
         // ===== Check if proposal already exists =====
         uint256 snapshot = governance.proposalSnapshot(proposalId);
+
+        // A defeated proposal cannot be voted on or executed again. Give the same
+        // actions a fresh ID for fork simulation, including if an earlier simulation
+        // description was itself submitted and defeated on-chain.
+        while (snapshot != 0 && governance.state(proposalId) == IGovernance.ProposalState.Defeated) {
+            log.info("Resubmitting defeated proposal on fork...");
+            prop.description = string.concat(prop.description, " (fork simulation)");
+            proposalId = id(prop);
+            snapshot = governance.proposalSnapshot(proposalId);
+        }
 
         // ===== Stage 1: Create Proposal =====
         if (snapshot == 0) {
