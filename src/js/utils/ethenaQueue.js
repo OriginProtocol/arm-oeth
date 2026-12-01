@@ -43,7 +43,19 @@ const selectClaimableFifoPrefix = (states) => {
 const isEthenaRequestReady = (prefunded, duration, deadline, timestamp) =>
   prefunded || duration === 0n || deadline <= timestamp;
 
+const isEthenaRequestPrefunded = async (adapter, unstaker, blockTag) => {
+  try {
+    return await adapter.isPrefunded(unstaker, blockTag);
+  } catch (error) {
+    // Before the dual-cooldown upgrade this getter does not exist, and all
+    // pending requests use native cooldowns. Keep RPC/network failures visible.
+    if (error.code === "CALL_EXCEPTION") return false;
+    throw error;
+  }
+};
+
 module.exports = {
+  isEthenaRequestPrefunded,
   isEthenaRequestReady,
   orderPendingUnstakerStates,
   selectClaimableFifoPrefix,

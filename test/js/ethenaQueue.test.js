@@ -1,6 +1,7 @@
 const assert = require("assert");
 
 const {
+  isEthenaRequestPrefunded,
   isEthenaRequestReady,
   orderPendingUnstakerStates,
   selectClaimableFifoPrefix,
@@ -13,6 +14,56 @@ const state = (index, isReady = false) => ({
 });
 
 const run = async () => {
+  {
+    const unstaker = "0x1234";
+    const blockTag = { blockTag: 123456 };
+    for (const prefunded of [true, false]) {
+      const adapter = {
+        isPrefunded: async (address, overrides) => {
+          assert.strictEqual(address, unstaker);
+          assert.strictEqual(overrides, blockTag);
+          return prefunded;
+        },
+      };
+      assert.strictEqual(
+        await isEthenaRequestPrefunded(adapter, unstaker, blockTag),
+        prefunded,
+      );
+    }
+
+    const legacyAdapter = {
+      isPrefunded: async () => {
+        throw Object.assign(new Error("execution reverted"), {
+          code: "CALL_EXCEPTION",
+        });
+      },
+    };
+    const prefunded = await isEthenaRequestPrefunded(
+      legacyAdapter,
+      unstaker,
+      blockTag,
+    );
+    assert.strictEqual(prefunded, false);
+    assert.strictEqual(isEthenaRequestReady(prefunded, 7n, 101n, 100), false);
+    assert.strictEqual(isEthenaRequestReady(prefunded, 0n, 101n, 100), true);
+
+    const networkError = Object.assign(new Error("RPC unavailable"), {
+      code: "NETWORK_ERROR",
+    });
+    await assert.rejects(
+      isEthenaRequestPrefunded(
+        {
+          isPrefunded: async () => {
+            throw networkError;
+          },
+        },
+        unstaker,
+        blockTag,
+      ),
+      (error) => error === networkError,
+    );
+  }
+
   assert.strictEqual(isEthenaRequestReady(false, 1n, 101n, 100), false);
   assert.strictEqual(isEthenaRequestReady(false, 1n, 100n, 100), true);
   assert.strictEqual(isEthenaRequestReady(false, 0n, 101n, 100), true);

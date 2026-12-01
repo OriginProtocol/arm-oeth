@@ -9,6 +9,7 @@ const {
   resolveArmBase,
 } = require("../utils/arm");
 const {
+  isEthenaRequestPrefunded,
   isEthenaRequestReady,
   orderPendingUnstakerStates,
   selectClaimableFifoPrefix,
@@ -124,7 +125,7 @@ const fetchUnstakerStates = async (signer, adapter, legacyArm) => {
       const prefunded =
         adapter &&
         shares > 0n &&
-        (await adapter.isPrefunded(address, blockTag));
+        (await isEthenaRequestPrefunded(adapter, address, blockTag));
       const rawAmount = prefunded ? expectedAssets : underlyingAmount;
       const amountStr = formatUnits(rawAmount, 18);
       const isBalancePositive = underlyingAmount > 0 || shares > 0;
