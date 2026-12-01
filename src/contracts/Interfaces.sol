@@ -306,6 +306,8 @@ interface IStakedUSDe is IERC4626 {
 
     function cooldownShares(uint256 shares) external returns (uint256 assets);
 
+    function cooldownDuration() external view returns (uint24);
+
     function unstake(address receiver) external;
 
     function cooldowns(address receiver) external view returns (UserCooldown memory);

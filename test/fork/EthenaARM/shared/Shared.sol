@@ -26,6 +26,9 @@ abstract contract Fork_Shared_Test is Base_Test_ {
         // Generate a fork
         _createAndSelectFork();
 
+        // These tests exercise the cooldown-based adapter, which requires cooldowns to be enabled.
+        vm.skip(IStakedUSDe(Mainnet.SUSDE).cooldownDuration() == 0, "Ethena cooldown is disabled");
+
         // Deploy Mock contracts
         _deployMockContracts();
 

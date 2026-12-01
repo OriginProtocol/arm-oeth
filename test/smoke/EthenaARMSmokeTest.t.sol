@@ -30,6 +30,8 @@ contract Fork_EthenaARM_Smoke_Test is AbstractSmokeTest {
 
     function setUp() public override {
         super.setUp();
+        // These tests exercise the cooldown-based adapter, which requires cooldowns to be enabled.
+        vm.skip(IStakedUSDe(Mainnet.SUSDE).cooldownDuration() == 0, "Ethena cooldown is disabled");
         usde = IERC20(Mainnet.USDE);
         susde = IERC20(Mainnet.SUSDE);
         operator = Mainnet.ARM_TALOS_RELAYER;
