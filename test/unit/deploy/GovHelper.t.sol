@@ -28,17 +28,20 @@ contract GovHelperTest is Test {
     }
 
     function test_simulate_defeatedProposalResubmitsSameActions() public {
-        uint256 originalId = GovHelper.id(proposal);
+        GovProposal memory input = proposal;
+        uint256 originalId = GovHelper.id(input);
+        bytes memory originalEncoding = abi.encode(input);
         _mockExistingProposal(originalId, IGovernance.ProposalState.Defeated);
 
         GovProposal memory replacement = proposal;
         replacement.description = string.concat(replacement.description, " (fork simulation)");
         _expectReplacementExecution(replacement);
 
-        harness.simulate(proposal);
+        GovHelper.simulate(false, input);
 
-        // The real proposal description and ID remain unchanged.
-        assertEq(GovHelper.id(proposal), originalId);
+        // An internal call must preserve the caller's memory struct as well as its ID.
+        assertEq(abi.encode(input), originalEncoding, "Input proposal changed");
+        assertEq(GovHelper.id(input), originalId, "Input proposal ID changed");
     }
 
     function test_simulate_previouslyDefeatedReplacementGetsAnotherId() public {
