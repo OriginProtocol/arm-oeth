@@ -9,6 +9,7 @@ import {DeployManager} from "script/deploy/DeployManager.s.sol";
 
 import {EthenaARM} from "contracts/EthenaARM.sol";
 import {EthenaAssetAdapter} from "contracts/adapters/EthenaAssetAdapter.sol";
+import {Proxy} from "contracts/Proxy.sol";
 import {Mainnet} from "contracts/utils/Addresses.sol";
 
 /// @dev Read the common prefix of the deployed ARM's configuration tuple.
@@ -49,9 +50,15 @@ abstract contract AbstractSmokeTest is Test {
     }
 
     /// @dev Rehearse the operator steps required before proposal 044 on the shared mainnet fork.
-    function _prepareEthenaUpgrade() private {
+    ///      TODO: Remove this rehearsal once proposal 044 has executed on mainnet.
+    function _prepareEthenaUpgrade() internal {
         EthenaAssetAdapter adapter = EthenaAssetAdapter(0xE620aFB67223AE03C260112aE21A717Af94C90f0);
         if (address(adapter).code.length == 0) return;
+        // Only the implementation recorded before 044 needs this preparation.
+        // Leave live queues, timestamps, and quotes untouched after any upgrade.
+        if (Proxy(payable(address(adapter))).implementation() != 0x1707b933037287eAf35A64ff1E89Cb00Db809aaB) {
+            return;
+        }
         EthenaARM arm = EthenaARM(payable(adapter.arm()));
         address operator = arm.operator();
         uint256 pendingShares;
