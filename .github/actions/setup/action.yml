@@ -19,6 +19,17 @@ runs:
     # Foundry
     # ────────────────────────────────────────────────────────────────────────────
     - name: Install Foundry
+      id: install-foundry
+      # Release downloads can fail transiently (for example, HTTP 618).
+      # Retry once below while keeping attestation verification enabled.
+      continue-on-error: true
+      uses: foundry-rs/foundry-toolchain@v1
+      with:
+        version: v1.8.1
+        cache: true
+
+    - name: Retry Foundry installation
+      if: steps.install-foundry.outcome == 'failure'
       uses: foundry-rs/foundry-toolchain@v1
       with:
         version: v1.8.1
