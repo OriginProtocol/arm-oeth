@@ -4,6 +4,8 @@ pragma solidity ^0.8.36;
 import {Test} from "forge-std/Test.sol";
 import {MockERC20} from "@solmate/test/utils/mocks/MockERC20.sol";
 import {Proxy} from "contracts/Proxy.sol";
+import {Ownable} from "contracts/Ownable.sol";
+import {IDistributor} from "contracts/Interfaces.sol";
 import {
     IMorphoBlue,
     IMorphoIrm,
@@ -321,6 +323,173 @@ contract Unit_MorphoBlueMarket_Test is Test {
         vm.prank(governor);
         vm.expectRevert(MorphoBlueMarket.InvalidRecipient.selector);
         wrapper.transferTokens(address(usdc), attacker, 1);
+    }
+
+    function test_MerkleClaimForwardsWrapperAndClaimData() external {
+        _assertMerkleClaimUsesDistributor(distributor);
+    }
+
+    function test_SetHarvesterUpdatesRewardRecipientAndAuthorization() external {
+        address newHarvester = makeAddr("new harvester");
+        MockERC20 rewardToken = new MockERC20("Reward", "RWD", 18);
+        rewardToken.mint(address(wrapper), 2 ether);
+        address[] memory tokens = new address[](1);
+        tokens[0] = address(rewardToken);
+
+        vm.prank(governor);
+        wrapper.setHarvester(newHarvester);
+        assertEq(wrapper.harvester(), newHarvester);
+
+        vm.prank(harvester);
+        vm.expectRevert(MorphoBlueMarket.OnlyHarvester.selector);
+        wrapper.collectRewards(tokens);
+
+        vm.prank(newHarvester);
+        wrapper.collectRewards(tokens);
+        assertEq(rewardToken.balanceOf(newHarvester), 2 ether);
+        assertEq(rewardToken.balanceOf(harvester), 0);
+        assertEq(rewardToken.balanceOf(address(wrapper)), 0);
+    }
+
+    function test_RevertWhen_NonOwnerSetsHarvester() external {
+        vm.prank(attacker);
+        vm.expectRevert(Ownable.OnlyOwner.selector);
+        wrapper.setHarvester(attacker);
+        assertEq(wrapper.harvester(), harvester);
+    }
+
+    function test_RevertWhen_SettingZeroHarvester() external {
+        vm.prank(governor);
+        vm.expectRevert(MorphoBlueMarket.InvalidHarvester.selector);
+        wrapper.setHarvester(address(0));
+        assertEq(wrapper.harvester(), harvester);
+    }
+
+    function test_SetMerkleDistributorUpdatesClaimTarget() external {
+        address newDistributor = makeAddr("new distributor");
+        vm.prank(governor);
+        wrapper.setMerkleDistributor(newDistributor);
+        assertEq(address(wrapper.merkleDistributor()), newDistributor);
+        _assertMerkleClaimUsesDistributor(newDistributor);
+    }
+
+    function test_RevertWhen_NonOwnerSetsMerkleDistributor() external {
+        vm.prank(attacker);
+        vm.expectRevert(Ownable.OnlyOwner.selector);
+        wrapper.setMerkleDistributor(attacker);
+        assertEq(address(wrapper.merkleDistributor()), distributor);
+    }
+
+    function test_RevertWhen_SettingZeroMerkleDistributor() external {
+        vm.prank(governor);
+        vm.expectRevert(MorphoBlueMarket.InvalidMerkleDistributor.selector);
+        wrapper.setMerkleDistributor(address(0));
+        assertEq(address(wrapper.merkleDistributor()), distributor);
+    }
+
+    function test_TransferTokensToOwner() external {
+        usdc.mint(address(wrapper), 100e6);
+
+        vm.prank(governor);
+        wrapper.transferTokens(address(usdc), governor, 40e6);
+
+        assertEq(usdc.balanceOf(governor), 40e6);
+        assertEq(usdc.balanceOf(address(wrapper)), 60e6);
+    }
+
+    function test_TransferTokensToHarvester() external {
+        MockERC20 token = new MockERC20("Recovery", "RCV", 18);
+        token.mint(address(wrapper), 3 ether);
+
+        vm.prank(governor);
+        wrapper.transferTokens(address(token), harvester, 1 ether);
+
+        assertEq(token.balanceOf(harvester), 1 ether);
+        assertEq(token.balanceOf(address(wrapper)), 2 ether);
+    }
+
+    function test_TransferTokensZeroAmountSweepsFullBalance() external {
+        usdc.mint(address(wrapper), 100e6);
+
+        vm.prank(governor);
+        wrapper.transferTokens(address(usdc), governor, 0);
+
+        assertEq(usdc.balanceOf(governor), 100e6);
+        assertEq(usdc.balanceOf(address(wrapper)), 0);
+    }
+
+    function test_RevertWhen_NonOwnerTransfersTokens() external {
+        usdc.mint(address(wrapper), 100e6);
+
+        // An allowed recipient does not grant the harvester permission to recover tokens.
+        vm.prank(harvester);
+        vm.expectRevert(Ownable.OnlyOwner.selector);
+        wrapper.transferTokens(address(usdc), harvester, 0);
+
+        assertEq(usdc.balanceOf(harvester), 0);
+        assertEq(usdc.balanceOf(address(wrapper)), 100e6);
+    }
+
+    function test_RevertWhen_ConstructingWithZeroARM() external {
+        vm.expectRevert(MorphoBlueMarket.InvalidARM.selector);
+        new MorphoBlueMarket(address(morpho), address(0), params);
+    }
+
+    function test_RevertWhen_NonOwnerInitializes() external {
+        MorphoBlueMarket uninitialized = _deployUninitializedWrapper();
+
+        vm.prank(attacker);
+        vm.expectRevert(Ownable.OnlyOwner.selector);
+        uninitialized.initialize(harvester, distributor);
+
+        // Prove the authorization check was exercised before any successful initialization.
+        vm.prank(governor);
+        uninitialized.initialize(harvester, distributor);
+        assertEq(uninitialized.harvester(), harvester);
+        assertEq(address(uninitialized.merkleDistributor()), distributor);
+    }
+
+    function test_RevertWhen_InitializingWithZeroHarvester() external {
+        MorphoBlueMarket uninitialized = _deployUninitializedWrapper();
+        vm.prank(governor);
+        vm.expectRevert(MorphoBlueMarket.InvalidHarvester.selector);
+        uninitialized.initialize(address(0), distributor);
+    }
+
+    function test_RevertWhen_InitializingWithZeroMerkleDistributor() external {
+        MorphoBlueMarket uninitialized = _deployUninitializedWrapper();
+        vm.prank(governor);
+        vm.expectRevert(MorphoBlueMarket.InvalidMerkleDistributor.selector);
+        uninitialized.initialize(harvester, address(0));
+    }
+
+    function _assertMerkleClaimUsesDistributor(address expectedDistributor) internal {
+        address[] memory users = new address[](1);
+        users[0] = address(wrapper);
+        address[] memory tokens = new address[](1);
+        tokens[0] = address(usdc);
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 123e6;
+        bytes32[][] memory proofs = new bytes32[][](1);
+        proofs[0] = new bytes32[](2);
+        proofs[0][0] = keccak256("first proof node");
+        proofs[0][1] = keccak256("second proof node");
+        bytes memory claimData = abi.encodeCall(IDistributor.claim, (users, tokens, amounts, proofs));
+
+        vm.etch(expectedDistributor, hex"00");
+        vm.mockCall(expectedDistributor, claimData, "");
+        vm.expectCall(expectedDistributor, claimData);
+
+        // Anyone can submit the proof, but the beneficiary must remain the wrapper.
+        vm.prank(attacker);
+        wrapper.merkleClaim(address(usdc), amounts[0], proofs[0]);
+    }
+
+    function _deployUninitializedWrapper() internal returns (MorphoBlueMarket) {
+        MorphoBlueMarket implementation = new MorphoBlueMarket(address(morpho), address(this), params);
+        Proxy proxy = new Proxy();
+        proxy.initialize(address(implementation), governor, "");
+        return MorphoBlueMarket(address(proxy));
     }
 
     function test_RevertWhen_InitializingUnknownMarket() external {
