@@ -24,13 +24,8 @@ import {State} from "script/deploy/helpers/DeploymentTypes.sol";
 ///
 ///      - LIDO_ARM / ETHER_FI_ARM: their current source exceeds the EIP-170 runtime limit, so no new
 ///        implementation can be deployed for them at all.
-///      - ETHENA_ARM: EXCLUDED because the deployed implementation's storage layout does not match
-///        the current source. The deployed AbstractARM still carries the `_deprecatedTraderate0/1`,
-///        `_deprecatedCrossPrice`, `_deprecatedWithdrawsQueued/Claimed` and
-///        `_deprecatedLastAvailableAssets` placeholders, so on-chain `feeCollector` sits at slot 57,
-///        `activeMarket` at 59 and `armBuffer` at 61. The current source places them at 59, 53 and 55.
-///        Upgrading would therefore corrupt live state. This predates this change; script 034 only
-///        avoids it because its idempotency check short-circuits before upgrading.
+///      - ETHENA_ARM: excluded because Ethena ARM is no longer supported. No Ethena implementation
+///        is deployed or upgraded by this script.
 ///      - OETH_ARM (legacy, no pause) and ETH_ARM (unused, holds only the dead-shares seed).
 ///
 ///      WETH_ARM is Timelock-owned and upgraded through governance. USDC_ARM is owned by the
