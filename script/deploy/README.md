@@ -176,9 +176,9 @@ git add build/deployments-1.json
 git commit -m "Add deployment: 017_UpgradeLidoARM"
 ```
 
-### Fast pause roles (deployment 044)
+### Fast pause roles (deployment 045)
 
-`044_UpgradeARMsPauseRolesScript` deploys new WETH and USDC ARM implementations.
+`045_UpgradeARMsPauseRolesScript` deploys new WETH and USDC ARM implementations.
 Submit the generated governance proposal to upgrade the Timelock-owned WETH ARM.
 The 5/8 multisig separately calls `USDC_ARM.upgradeToAndCall(USDC_ARM_IMPL, data)`,
 using `USDC_ARM_IMPL` from `build/deployments-1.json` and

@@ -2,7 +2,7 @@
 pragma solidity ^0.8.36;
 
 import {AbstractSmokeTest} from "./AbstractSmokeTest.sol";
-import {$044_UpgradeARMsPauseRolesScript} from "script/deploy/mainnet/044_UpgradeARMsPauseRolesScript.s.sol";
+import {$045_UpgradeARMsPauseRolesScript} from "script/deploy/mainnet/045_UpgradeARMsPauseRolesScript.s.sol";
 
 import {AbstractARM} from "contracts/AbstractARM.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
@@ -94,7 +94,7 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
     /// --- pause roles
     //////////////////////////////////////////////////////
 
-    /// @notice The 044 upgrade wires the 2/8 as guardian and the 5/8 as adminMultisig.
+    /// @notice The 045 upgrade wires the 2/8 as guardian and the 5/8 as adminMultisig.
     function test_PauseRolesConfigured() external view {
         assertEq(wethARM.guardian(), Mainnet.MULTISIG_2_OF_8, "guardian is the 2/8");
         assertEq(wethARM.adminMultisig(), Mainnet.MULTISIG_5_OF_8, "adminMultisig is the 5/8");
@@ -102,7 +102,7 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
 
     /// @notice Pending metadata can cause an already-executed proposal to be replayed.
     function test_PauseRolesUpgradeReplay() external {
-        $044_UpgradeARMsPauseRolesScript upgradeScript = new $044_UpgradeARMsPauseRolesScript();
+        $045_UpgradeARMsPauseRolesScript upgradeScript = new $045_UpgradeARMsPauseRolesScript();
         upgradeScript.handleGovernanceProposal();
 
         assertEq(Proxy(payable(address(wethARM))).implementation(), resolver.resolve("WETH_ARM_IMPL"));

@@ -240,7 +240,7 @@ contract Fork_PaxosARM_Smoke_Test is AbstractSmokeTest {
     /// --- pause roles
     //////////////////////////////////////////////////////
 
-    /// @notice The 044 upgrade wires the 2/8 as guardian and the 5/8 as adminMultisig.
+    /// @notice The 045 upgrade wires the 2/8 as guardian and the 5/8 as adminMultisig.
     function test_PauseRolesConfigured() external view {
         assertEq(usdcARM.guardian(), Mainnet.MULTISIG_2_OF_8, "guardian is the 2/8");
         assertEq(usdcARM.adminMultisig(), Mainnet.MULTISIG_5_OF_8, "adminMultisig is the 5/8");
