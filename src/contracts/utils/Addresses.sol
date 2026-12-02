@@ -35,6 +35,7 @@ library Mainnet {
     address public constant SUSDE = 0x9D39A5DE30e57443BfF2A8307A4256c8797A3497;
     address public constant SIUSD = 0xDBDC1Ef57537E34680B898E1FEBD3D68c7389bCB;
     address public constant PYUSD = 0x6c3ea9036406852006290770BEdFcAbA0e23A0e8;
+    address public constant MF_ONE = 0x238a700eD6165261Cf8b2e544ba797BC11e466Ba;
     // Tokens
     address public constant MORPHO = 0x58D97B57BB95320F9a05dC918Aef65434969c2B2;
     address public constant MORPHO_BLUE = 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb;

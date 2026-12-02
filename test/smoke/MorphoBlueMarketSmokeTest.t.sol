@@ -13,12 +13,13 @@ import {
 
 contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
     MultiAssetARM internal arm;
-    MorphoBlueMarket[4] internal markets;
-    bytes32[4] internal expectedIds = [
+    MorphoBlueMarket[5] internal markets;
+    bytes32[5] internal expectedIds = [
         bytes32(0xb8fef900b383db2dbbf4458c7f46acf5b140f26d603a6d1829963f241b82510e),
         0x3a85e619751152991742810df6ec69ce473daef99e28a64ab2340d7b7ccfee49,
         0xba3ba077d9c838696b76e29a394ae9f0d1517a372e30fd9a0fc19c516fb4c5a7,
-        0x64d65c9a2d91c36d56fbc42d69e979335320169b3df63bf92789e2c8883fcc64
+        0x64d65c9a2d91c36d56fbc42d69e979335320169b3df63bf92789e2c8883fcc64,
+        0xef2c308b5abecf5c8750a1aa82b47c558005feb7a03f4f8e1ad682d71ac8d0ba
     ];
 
     function setUp() public override {
@@ -28,6 +29,7 @@ contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
         markets[1] = MorphoBlueMarket(resolver.resolve("USDC_ARM_MORPHO_BLUE_WBTC"));
         markets[2] = MorphoBlueMarket(resolver.resolve("USDC_ARM_MORPHO_BLUE_CBBTC_BA3BA077"));
         markets[3] = MorphoBlueMarket(resolver.resolve("USDC_ARM_MORPHO_BLUE_CBBTC_64D65C9A"));
+        markets[4] = MorphoBlueMarket(resolver.resolve("USDC_ARM_MORPHO_BLUE_MF_ONE"));
     }
 
     function test_deployedConfiguration() external view {
@@ -59,6 +61,8 @@ contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
         deployment.runFork();
         vm.prank(arm.owner());
         arm.removeMarket(address(markets[1]));
+        vm.prank(arm.owner());
+        arm.removeMarket(address(markets[4]));
         deployment.runFork();
         for (uint256 i; i < markets.length; ++i) {
             assertTrue(arm.supportedMarkets(address(markets[i])));
