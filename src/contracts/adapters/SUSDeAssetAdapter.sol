@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity ^0.8.36;
+
+import {SafeERC20, IERC20 as OZERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IStakedUSDe} from "../Interfaces.sol";
+import {EthenaUnstaker} from "../EthenaUnstaker.sol";
+import {AbstractEthenaUSDCAssetAdapter} from "./AbstractEthenaUSDCAssetAdapter.sol";
+
+/// @notice Redeems sUSDe into USDe, then settles USDC through Ethena's mint/redeem service.
+/// @dev Supports both zero cooldown ERC4626 redemption and parallel native cooldown requests.
+contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
+    using SafeERC20 for OZERC20;
+
+    IStakedUSDe public immutable susde;
+
+    constructor(address _arm, address _usde, address _usdc, address _minting, address _susde)
+        AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting)
+    {
+        susde = IStakedUSDe(_susde);
+        require(susde.asset() == _usde, "Adapter: invalid sUSDe");
+    }
+
+    /// @notice sUSDe exchange rate at dollar parity in USDC units. 1e6 = 1 USDC before fees.
+    function convertToAssets(uint256 shares) external view returns (uint256) {
+        return susde.convertToAssets(shares) / USDE_SCALE;
+    }
+
+    /// @notice Converts USDC units to sUSDe shares using the current sUSDe exchange rate.
+    function convertToShares(uint256 assets) external view returns (uint256) {
+        return susde.convertToShares(assets * USDE_SCALE);
+    }
+
+    function requestRedeem(uint256 shares) external onlyARM returns (uint256, uint256) {
+        require(shares > 0, "Adapter: zero shares");
+        if (susde.cooldownDuration() == 0) {
+            OZERC20(address(susde)).safeTransferFrom(arm, address(this), shares);
+            uint256 beforeBalance = usde.balanceOf(address(this));
+            susde.redeem(shares, address(this), address(this));
+            return _queue(shares, usde.balanceOf(address(this)) - beforeBalance, address(0));
+        }
+
+        // Each request has an isolated cooldown: later requests cannot reset earlier withdrawal times.
+        EthenaUnstaker unstaker = new EthenaUnstaker(address(this), susde);
+        OZERC20(address(susde)).safeTransferFrom(arm, address(unstaker), shares);
+        uint256 amount = unstaker.requestUnstake(shares);
+        return _queue(shares, amount, address(unstaker));
+    }
+
+    /// @notice Release a matured native cooldown to this adapter before requesting an Ethena RFQ.
+    /// @dev Remains usable if Ethena changes cooldownDuration after the request was opened.
+    function claimUnstake(uint256 requestId) external onlyOperatorOrOwner {
+        Request storage request = requests[requestId];
+        address unstaker = request.unstaker;
+        require(unstaker != address(0), "Adapter: no cooldown");
+        request.unstaker = address(0);
+        uint256 beforeBalance = usde.balanceOf(address(this));
+        EthenaUnstaker(unstaker).claimUnstake();
+        require(usde.balanceOf(address(this)) - beforeBalance == request.usdeAmount, "Adapter: unstake mismatch");
+    }
+}

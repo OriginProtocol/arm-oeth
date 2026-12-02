@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity ^0.8.36;
+
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
+import {SafeERC20, IERC20 as OZERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IAssetAdapter, IERC20, IEthenaMinting} from "../Interfaces.sol";
+import {OwnableOperable} from "../OwnableOperable.sol";
+
+/// @notice Shared FIFO settlement of USDe into USDC through Ethena's whitelisted mint/redeem service.
+/// @dev The operator approves an exact RFQ order on-chain. Ethena's REDEEMER_ROLE relayer executes it
+///      using EIP1271, then the ARM claims USDC. Each adapter proxy must be whitelisted by Ethena.
+abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOperable {
+    using SafeERC20 for OZERC20;
+
+    uint256 internal constant USDE_SCALE = 1e12;
+    address public immutable arm;
+    IERC20 public immutable usde;
+    IERC20 public immutable usdc;
+    IEthenaMinting public immutable minting;
+
+    struct Request {
+        uint256 shares;
+        uint256 assetsExpected;
+        uint256 usdeAmount;
+        address unstaker;
+        bytes32 orderHash;
+        uint128 nonce;
+        uint128 usdcAmount;
+    }
+
+    mapping(uint256 => Request) public requests;
+    uint256 public totalRequests;
+    uint256 public nextPendingIndex;
+    mapping(bytes32 => bool) public approvedOrders;
+    mapping(uint128 => bool) public reservedNonces;
+    /// @notice Maximum RFQ discount from USDe dollar parity. 10 = 0.1%, 100 = 1%.
+    uint256 public maxRedeemFeeBps;
+
+    modifier onlyARM() {
+        require(msg.sender == arm, "Adapter: only ARM");
+        _;
+    }
+
+    constructor(address _arm, address _usde, address _usdc, address _minting) {
+        require(_arm != address(0) && _minting != address(0), "Adapter: invalid address");
+        arm = _arm;
+        usde = IERC20(_usde);
+        usdc = IERC20(_usdc);
+        minting = IEthenaMinting(_minting);
+        require(usde.decimals() == 18 && usdc.decimals() == 6, "Adapter: invalid decimals");
+        require(minting.usde() == _usde, "Adapter: invalid USDe");
+        _setOwner(address(0));
+        _disableInitializers();
+    }
+
+    event RedeemRequested(uint256 indexed requestId, uint256 shares, uint256 assetsExpected);
+    event OrderAuthorized(uint256 indexed requestId, bytes32 indexed orderHash, uint128 nonce, uint128 usdcAmount);
+    event OrderCancelled(uint256 indexed requestId, bytes32 indexed orderHash);
+    event MaxRedeemFeeUpdated(uint256 feeBps);
+
+    /// @param _operator Operator that approves RFQs and claims sUSDe cooldowns.
+    /// @param _maxRedeemFeeBps Maximum RFQ discount, e.g. 10 = 0.1%, 100 = 1%.
+    function initialize(address _operator, uint256 _maxRedeemFeeBps) external initializer {
+        _initOwnableOperable(_operator);
+        _setMaxRedeemFee(_maxRedeemFeeBps);
+        OZERC20(address(usde)).forceApprove(address(minting), type(uint256).max);
+    }
+
+    /// @param feeBps Maximum RFQ discount, e.g. 10 = 0.1%, 100 = 1%.
+    function setMaxRedeemFee(uint256 feeBps) external onlyOwner {
+        _setMaxRedeemFee(feeBps);
+    }
+
+    function _setMaxRedeemFee(uint256 feeBps) internal {
+        require(feeBps <= 100, "Adapter: fee too high");
+        maxRedeemFeeBps = feeBps;
+        emit MaxRedeemFeeUpdated(feeBps);
+    }
+
+    function asset() external view returns (address) {
+        return address(usdc);
+    }
+
+    /// @notice Authorize one whole request's RFQ, with this adapter as both benefactor and beneficiary.
+    /// @dev Submit the same order to Ethena's API with signature_type=EIP1271 and signature=0x.
+    ///      The on-chain Signature struct uses signature_type=1 and empty signature_bytes.
+    ///      Orders cannot share nonces, including Ethena's uint64 nonce aliases. Fees are realized on ARM claim.
+    function authorizeOrder(uint256 requestId, IEthenaMinting.Order calldata order) external onlyOperatorOrOwner {
+        Request storage request = requests[requestId];
+        require(request.shares > 0 && request.unstaker == address(0), "Adapter: request not ready");
+        require(request.orderHash == bytes32(0), "Adapter: order exists");
+        require(
+            order.order_type == IEthenaMinting.OrderType.REDEEM && order.benefactor == address(this)
+                && order.beneficiary == address(this) && order.collateral_asset == address(usdc)
+                && order.usde_amount == request.usdeAmount && order.expiry >= block.timestamp,
+            "Adapter: invalid order"
+        );
+        require(
+            order.nonce > 0 && order.nonce <= type(uint64).max && !reservedNonces[order.nonce], "Adapter: invalid nonce"
+        );
+        minting.verifyNonce(address(this), order.nonce);
+        uint256 minimum = request.usdeAmount * (10_000 - maxRedeemFeeBps) / (10_000 * USDE_SCALE);
+        require(order.collateral_amount > 0 && order.collateral_amount >= minimum, "Adapter: excessive fee");
+
+        bytes32 orderHash = minting.hashOrder(order);
+        request.orderHash = orderHash;
+        request.nonce = order.nonce;
+        request.usdcAmount = order.collateral_amount;
+        reservedNonces[order.nonce] = true;
+        approvedOrders[orderHash] = true;
+        emit OrderAuthorized(requestId, orderHash, order.nonce, order.collateral_amount);
+    }
+
+    /// @notice Revoke an unexecuted order so an expired or rejected RFQ can be replaced.
+    /// @dev Consumed orders cannot be cancelled. Cancelled nonces remain reserved to avoid reuse.
+    function cancelOrder(uint256 requestId) external onlyOperatorOrOwner {
+        Request storage request = requests[requestId];
+        bytes32 orderHash = request.orderHash;
+        require(orderHash != bytes32(0), "Adapter: no order");
+        minting.verifyNonce(address(this), request.nonce);
+        delete approvedOrders[orderHash];
+        request.orderHash = bytes32(0);
+        request.nonce = 0;
+        request.usdcAmount = 0;
+        emit OrderCancelled(requestId, orderHash);
+    }
+
+    function isValidSignature(bytes32 hash, bytes calldata) external view returns (bytes4) {
+        return approvedOrders[hash] ? IERC1271.isValidSignature.selector : bytes4(0xffffffff);
+    }
+
+    /// @notice True only when Ethena has consumed this non-zero nonce. Unexpected failures propagate.
+    function orderExecuted(uint256 requestId) public view returns (bool) {
+        Request storage request = requests[requestId];
+        if (request.orderHash == bytes32(0)) return false;
+        try minting.verifyNonce(address(this), request.nonce) returns (uint128, uint256, uint256) {
+            return false;
+        } catch (bytes memory reason) {
+            if (keccak256(reason) == keccak256(abi.encodeWithSelector(IEthenaMinting.InvalidNonce.selector))) {
+                return true;
+            }
+            assembly ("memory-safe") {
+                revert(add(reason, 32), mload(reason))
+            }
+        }
+    }
+
+    /// @notice Claim exact whole FIFO requests after Ethena has burned USDe and settled USDC.
+    function redeem(uint256 shares)
+        external
+        onlyARM
+        returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
+    {
+        require(shares > 0, "Adapter: zero shares");
+        uint256 cursor = nextPendingIndex;
+        while (cursor < totalRequests && sharesClaimed < shares) {
+            Request storage request = requests[cursor];
+            require(sharesClaimed + request.shares <= shares, "Adapter: invalid redeem amount");
+            require(orderExecuted(cursor), "Adapter: order not executed");
+            sharesClaimed += request.shares;
+            assetsExpected += request.assetsExpected;
+            assetsReceived += request.usdcAmount;
+            delete approvedOrders[request.orderHash];
+            delete requests[cursor++];
+        }
+        require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");
+        nextPendingIndex = cursor;
+        OZERC20(address(usdc)).safeTransfer(arm, assetsReceived);
+    }
+
+    function _queue(uint256 shares, uint256 usdeAmount, address unstaker)
+        internal
+        returns (uint256 sharesRequested, uint256 assetsExpected)
+    {
+        assetsExpected = usdeAmount / USDE_SCALE;
+        require(assetsExpected > 0, "Adapter: amount too small");
+        uint256 requestId = totalRequests++;
+        requests[requestId] = Request(shares, assetsExpected, usdeAmount, unstaker, bytes32(0), 0, 0);
+        emit RedeemRequested(requestId, shares, assetsExpected);
+        return (shares, assetsExpected);
+    }
+}
