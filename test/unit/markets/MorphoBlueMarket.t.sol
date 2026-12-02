@@ -125,6 +125,12 @@ contract MockMorphoBlue is IMorphoBlue {
         uint256 interest = uint256(state.totalBorrowAssets) * (firstTerm + secondTerm + thirdTerm) / 1e18;
         state.totalBorrowAssets += uint128(interest);
         state.totalSupplyAssets += uint128(interest);
+        if (state.fee != 0) {
+            uint256 feeAssets = interest * uint256(state.fee) / 1e18;
+            uint256 feeShares = feeAssets * (uint256(state.totalSupplyShares) + VIRTUAL_SHARES)
+                / (uint256(state.totalSupplyAssets) - feeAssets + VIRTUAL_ASSETS);
+            state.totalSupplyShares += uint128(feeShares);
+        }
         state.lastUpdate = uint128(block.timestamp);
     }
 
@@ -228,6 +234,41 @@ contract Unit_MorphoBlueMarket_Test is Test {
         vm.warp(block.timestamp + 100);
         uint256 grossAssets = wrapper.convertToAssets(shares);
         assertLt(netAssets, grossAssets);
+    }
+
+    function test_ProjectedValuesMatchAccruedStateWithProtocolFee() external {
+        usdc.mint(address(this), 1_000e6);
+        uint256 shares = wrapper.deposit(1_000e6, address(this));
+        morpho.setTotals(params, 1_000e6, uint128(shares), 500e6, 0.1e18);
+        irm.setRate(1e15);
+        vm.warp(block.timestamp + 100);
+
+        uint256 assetsBefore = wrapper.convertToAssets(shares);
+        uint256 sharesBefore = wrapper.convertToShares(100e6);
+        uint256 maxWithdrawBefore = wrapper.maxWithdraw(address(this));
+        uint256 maxRedeemBefore = wrapper.maxRedeem(address(this));
+        wrapper.accrueInterest();
+
+        assertEq(wrapper.convertToAssets(shares), assetsBefore, "asset projection");
+        assertEq(wrapper.convertToShares(100e6), sharesBefore, "share projection");
+        assertEq(wrapper.maxWithdraw(address(this)), maxWithdrawBefore, "withdraw projection");
+        assertEq(wrapper.maxRedeem(address(this)), maxRedeemBefore, "redeem projection");
+    }
+
+    function test_WithdrawAndRedeemAtLiquidityLimits() external {
+        usdc.mint(address(this), 1_000e6);
+        wrapper.deposit(1_000e6, address(this));
+        morpho.setBorrowAssets(params, 800e6);
+        uint256 maxAssets = wrapper.maxWithdraw(address(this));
+        vm.expectRevert("insufficient liquidity");
+        wrapper.withdraw(maxAssets + 1, address(this), address(this));
+        wrapper.withdraw(maxAssets, address(this), address(this));
+        assertEq(wrapper.maxWithdraw(address(this)), 0);
+
+        morpho.setBorrowAssets(params, 600e6);
+        uint256 maxShares = wrapper.maxRedeem(address(this));
+        wrapper.redeem(maxShares, address(this), address(this));
+        assertEq(wrapper.maxWithdraw(address(this)), 0);
     }
 
     function test_MaxWithdrawLimitedByMarketLiquidity() external {

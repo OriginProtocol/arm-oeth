@@ -176,6 +176,25 @@ git add build/deployments-1.json
 git commit -m "Add deployment: 017_UpgradeLidoARM"
 ```
 
+### Direct Morpho Blue markets (deployment 044)
+
+`044_DeployUSDCMorphoBlueMarketsScript` deploys four proxies, each with its own implementation
+and immutable Morpho market parameters. Broadcasting deploys the wrappers; registering them is
+a separate 5/8 multisig action. The deployment's `_fork()` simulates this registration for testing.
+
+After deployment, the 5/8 multisig calls `USDC_ARM.addMarkets(address[])` with these four proxy
+addresses from `build/deployments-1.json` (use the entries without the `_IMPL` suffix):
+
+- `USDC_ARM_MORPHO_BLUE_OETH`
+- `USDC_ARM_MORPHO_BLUE_WBTC`
+- `USDC_ARM_MORPHO_BLUE_CBBTC_BA3BA077`
+- `USDC_ARM_MORPHO_BLUE_CBBTC_64D65C9A`
+
+Verify `supportedMarkets(proxy)` for all four. Registration leaves `activeMarket` unchanged;
+the operator can then call `setActiveMarket(proxy)` to select a market and allocate liquidity.
+Once registration is confirmed on-chain, set this script's `tsGovernance` to `1` in the deployment
+file so subsequent fork runs can skip its manual-action simulation.
+
 ### Governance metadata tracking
 
 If your deployment includes a governance proposal, the JSON file will initially have `proposalId: 0` and `tsGovernance: 0`. These are filled in automatically:

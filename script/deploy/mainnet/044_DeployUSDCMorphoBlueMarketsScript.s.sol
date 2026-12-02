@@ -13,10 +13,12 @@ import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s
 /// @title Deploy direct Morpho Blue markets for the USDC ARM
 /// @notice Deploys four immutable MorphoBlueMarket implementations and their proxies for OETH/USDC,
 ///         WBTC/USDC, and two cbBTC/USDC markets. The proxies are registered as supported USDC ARM
-///         markets but no market is activated automatically.
+///         markets in fork simulations, but no market is activated automatically.
+/// @dev After broadcasting, the 5/8 multisig must call USDC_ARM.addMarkets with the four proxy
+///      addresses recorded by this script. Registration in _fork() only simulates that Safe action.
 /// @dev The two cbBTC markets use the same collateral, loan token, IRM, and LLTV but distinct
 ///      oracle addresses. Expected market IDs are asserted before deployment.
-contract $043_DeployUSDCMorphoBlueMarketsScript is AbstractDeployScript("043_DeployUSDCMorphoBlueMarketsScript") {
+contract $044_DeployUSDCMorphoBlueMarketsScript is AbstractDeployScript("044_DeployUSDCMorphoBlueMarketsScript") {
     address internal constant OWNER = Mainnet.MULTISIG_5_OF_8;
     address internal constant HARVESTER = Mainnet.BUYBACK_OPERATOR;
 
