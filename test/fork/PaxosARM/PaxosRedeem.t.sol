@@ -5,6 +5,7 @@ pragma solidity ^0.8.36;
 import {Fork_Shared_Test} from "test/fork/PaxosARM/shared/Shared.sol";
 
 // Contracts
+import {AbstractOffchainIssuerAssetAdapter} from "contracts/adapters/AbstractOffchainIssuerAssetAdapter.sol";
 import {PaxosAssetAdapter} from "contracts/adapters/PaxosAssetAdapter.sol";
 
 // Interfaces
@@ -134,7 +135,9 @@ contract Fork_Concrete_PaxosARM_PaxosRedeem_Test_ is Fork_Shared_Test {
 
         // Submitted to Paxos but no USDC settled on the adapter yet.
         vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(PaxosAssetAdapter.InsufficientSettledAssets.selector, AMOUNT, 0));
+        vm.expectRevert(
+            abi.encodeWithSelector(AbstractOffchainIssuerAssetAdapter.InsufficientSettledAssets.selector, AMOUNT, 0)
+        );
         arm.claimBaseAssetRedeem(address(pyusd), AMOUNT);
     }
 
@@ -144,7 +147,7 @@ contract Fork_Concrete_PaxosARM_PaxosRedeem_Test_ is Fork_Shared_Test {
 
         // Requested but never submitted to Paxos: nothing is settling.
         vm.prank(operator);
-        vm.expectRevert(PaxosAssetAdapter.RedeemAmountTooHigh.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.RedeemAmountTooHigh.selector);
         arm.claimBaseAssetRedeem(address(pyusd), AMOUNT);
     }
 
