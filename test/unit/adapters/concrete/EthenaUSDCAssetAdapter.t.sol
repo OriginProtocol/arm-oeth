@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.36;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
+import {MockERC20} from "@solmate/test/utils/mocks/MockERC20.sol";
+import {IEthenaMinting} from "contracts/Interfaces.sol";
+import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
+import {Proxy} from "contracts/Proxy.sol";
+import {OwnableOperable} from "contracts/OwnableOperable.sol";
+import {USDeAssetAdapter} from "contracts/adapters/USDeAssetAdapter.sol";
+import {SUSDeAssetAdapter} from "contracts/adapters/SUSDeAssetAdapter.sol";
+import {AbstractEthenaUSDCAssetAdapter} from "contracts/adapters/AbstractEthenaUSDCAssetAdapter.sol";
+import {MockStakedUSDe} from "../mocks/MockStakedUSDe.sol";
+import {MockEthenaMinting} from "../mocks/MockEthenaMinting.sol";
+
+contract Unit_EthenaUSDCAssetAdapter_Test is Test {
+    MockERC20 internal usde;
+    MockERC20 internal usdc;
+    MockStakedUSDe internal susde;
+    MockEthenaMinting internal minting;
+    MultiAssetARM internal arm;
+    USDeAssetAdapter internal usdeAdapter;
+    SUSDeAssetAdapter internal susdeAdapter;
+    address internal stranger = makeAddr("stranger");
+
+    function setUp() public {
+        vm.warp(1 days);
+        usde = new MockERC20("USDe", "USDe", 18);
+        usdc = new MockERC20("USD Coin", "USDC", 6);
+        susde = new MockStakedUSDe(address(usde));
+        minting = new MockEthenaMinting(address(usde));
+        usdc.mint(address(minting), 1_000_000e6);
+        usde.mint(address(susde), 1_000_000e18);
+        susde.setRate(1.25e18);
+
+        Proxy armProxy = new Proxy();
+        MultiAssetARM armImpl = new MultiAssetARM(address(usdc), 10 minutes, 1e6, 100e6);
+        usdc.mint(address(this), 100_000e6);
+        usdc.approve(address(armProxy), type(uint256).max);
+        armProxy.initialize(
+            address(armImpl),
+            address(this),
+            abi.encodeCall(
+                MultiAssetARM.initialize, ("USDC ARM", "ARM-USDC", address(this), 0, address(this), address(0))
+            )
+        );
+        arm = MultiAssetARM(payable(address(armProxy)));
+        arm.deposit(10_000e6);
+
+        usdeAdapter = USDeAssetAdapter(
+            _proxy(address(new USDeAssetAdapter(address(arm), address(usde), address(usdc), address(minting))))
+        );
+        susdeAdapter = SUSDeAssetAdapter(
+            _proxy(
+                address(
+                    new SUSDeAssetAdapter(address(arm), address(usde), address(usdc), address(minting), address(susde))
+                )
+            )
+        );
+        arm.addBaseAsset(address(usde), address(usdeAdapter), 0.999e36, 1e36, 1_000_000e6, 1_000_000e18, 1e36, true);
+        arm.addBaseAsset(address(susde), address(susdeAdapter), 0.999e36, 1e36, 1_000_000e6, 1_000_000e18, 1e36, false);
+        minting.setWhitelisted(address(usdeAdapter));
+        minting.setWhitelisted(address(susdeAdapter));
+    }
+
+    function _proxy(address impl) internal returns (address) {
+        Proxy proxy = new Proxy();
+        proxy.initialize(
+            impl, address(this), abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (address(this), 10))
+        );
+        return address(proxy);
+    }
+
+    function _order(AbstractEthenaUSDCAssetAdapter adapter, uint128 amount, uint128 received, uint128 nonce)
+        internal
+        view
+        returns (IEthenaMinting.Order memory)
+    {
+        return IEthenaMinting.Order(
+            "RFQ-test",
+            IEthenaMinting.OrderType.REDEEM,
+            uint120(block.timestamp + 15 minutes),
+            nonce,
+            address(adapter),
+            address(adapter),
+            address(usdc),
+            received,
+            amount
+        );
+    }
+
+    function _execute(IEthenaMinting.Order memory order) internal {
+        minting.redeem(order, IEthenaMinting.Signature(IEthenaMinting.SignatureType.EIP1271, ""));
+    }
+
+    function _settle(AbstractEthenaUSDCAssetAdapter adapter, uint256 id, uint128 amount, uint128 received) internal {
+        IEthenaMinting.Order memory order = _order(adapter, amount, received, uint128(id + 1));
+        adapter.authorizeOrder(id, order);
+        _execute(order);
+        assertTrue(adapter.orderExecuted(id));
+    }
+
+    function test_USDe_RequestSettleClaim_RealizesFee() public {
+        usde.mint(address(arm), 100e18);
+        uint256 beforeAssets = arm.totalAssets();
+        (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(address(usde), 100e18);
+        assertEq(shares, 100e18);
+        assertEq(expected, 100e6);
+        assertEq(arm.totalAssets(), beforeAssets);
+        _settle(usdeAdapter, 0, 100e18, 99.9e6);
+        uint256 beforeCash = usdc.balanceOf(address(arm));
+        (uint256 claimed, uint256 originalExpected, uint256 received) = arm.claimBaseAssetRedeem(address(usde), 100e18);
+        assertEq(claimed, 100e18);
+        assertEq(originalExpected, 100e6);
+        assertEq(received, 99.9e6);
+        assertEq(usdc.balanceOf(address(arm)) - beforeCash, received);
+        assertEq(arm.totalAssets(), beforeAssets - 0.1e6);
+        assertEq(usdeAdapter.nextPendingIndex(), 1);
+        assertEq(usde.balanceOf(address(usdeAdapter)), 0);
+        vm.expectRevert("Adapter: redeem exceeds claimable");
+        arm.claimBaseAssetRedeem(address(usde), 100e18);
+    }
+
+    function test_SUSDe_ZeroDay_ImmediateUnderlyingAndSameBlockSettlement() public {
+        susde.setCooldownDuration(0);
+        susde.mint(address(arm), 80e18);
+        uint256 beforeAssets = arm.totalAssets();
+        (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(address(susde), 80e18);
+        assertEq(shares, 80e18);
+        assertEq(expected, 100e6);
+        assertEq(usde.balanceOf(address(susdeAdapter)), 100e18);
+        assertEq(arm.totalAssets(), beforeAssets);
+        _settle(susdeAdapter, 0, 100e18, 100e6);
+        (,, uint256 received) = arm.claimBaseAssetRedeem(address(susde), 80e18);
+        assertEq(received, 100e6);
+        assertEq(arm.totalAssets(), beforeAssets);
+    }
+
+    function test_SUSDe_Cooldown_MixedModesAndFIFO() public {
+        susde.mint(address(arm), 160e18);
+        arm.requestBaseAssetRedeem(address(susde), 80e18);
+        IEthenaMinting.Order memory order = _order(susdeAdapter, 100e18, 100e6, 1);
+        vm.expectRevert("Adapter: request not ready");
+        susdeAdapter.authorizeOrder(0, order);
+        vm.expectRevert("MockSUSDe: invalid cooldown");
+        susdeAdapter.claimUnstake(0);
+        susde.setCooldownDuration(0);
+        // No request delay at zero cooldown, even when a native request is still pending.
+        arm.requestBaseAssetRedeem(address(susde), 80e18);
+        _settle(susdeAdapter, 1, 100e18, 100e6);
+        vm.expectRevert("Adapter: order not executed");
+        arm.claimBaseAssetRedeem(address(susde), 80e18);
+        vm.warp(block.timestamp + 7 days);
+        susdeAdapter.claimUnstake(0);
+        _settle(susdeAdapter, 0, 100e18, 100e6);
+        // Claiming one request must leave the other request's USDC untouched.
+        arm.claimBaseAssetRedeem(address(susde), 80e18);
+        assertEq(usdc.balanceOf(address(susdeAdapter)), 100e6);
+        arm.claimBaseAssetRedeem(address(susde), 80e18);
+        assertEq(usdc.balanceOf(address(susdeAdapter)), 0);
+    }
+
+    function test_SUSDe_ParallelCooldowns_DoNotResetEarlierRequest() public {
+        susde.mint(address(arm), 160e18);
+        arm.requestBaseAssetRedeem(address(susde), 80e18);
+        vm.warp(block.timestamp + 1 days);
+        arm.requestBaseAssetRedeem(address(susde), 80e18);
+        vm.warp(block.timestamp + 6 days);
+        susdeAdapter.claimUnstake(0);
+        vm.expectRevert("MockSUSDe: invalid cooldown");
+        susdeAdapter.claimUnstake(1);
+    }
+
+    function test_SUSDe_ZeroToPositiveCooldown_PreservesReadyRequest() public {
+        susde.setCooldownDuration(0);
+        susde.mint(address(arm), 80e18);
+        arm.requestBaseAssetRedeem(address(susde), 80e18);
+        susde.setCooldownDuration(7 days);
+        susde.setRate(2e18);
+        _settle(susdeAdapter, 0, 100e18, 100e6);
+        (, uint256 expected,) = arm.claimBaseAssetRedeem(address(susde), 80e18);
+        assertEq(expected, 100e6); // Frozen at request time, independent of later exchange rates.
+    }
+
+    function test_ClaimBatch_RequiresWholeRequests() public {
+        usde.mint(address(arm), 300e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        arm.requestBaseAssetRedeem(address(usde), 200e18);
+        _settle(usdeAdapter, 0, 100e18, 100e6);
+        _settle(usdeAdapter, 1, 200e18, 200e6);
+        vm.expectRevert("Adapter: invalid redeem amount");
+        arm.claimBaseAssetRedeem(address(usde), 150e18);
+        assertEq(usdeAdapter.nextPendingIndex(), 0);
+        (uint256 claimed, uint256 expected, uint256 received) = arm.claimBaseAssetRedeem(address(usde), 300e18);
+        assertEq(claimed, 300e18);
+        assertEq(expected, 300e6);
+        assertEq(received, 300e6);
+    }
+
+    function test_Authorization_RejectsUnsafeOrders() public {
+        usde.mint(address(arm), 100e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        IEthenaMinting.Order memory order = _order(usdeAdapter, 100e18, 100e6, 1);
+        order.beneficiary = stranger;
+        vm.expectRevert("Adapter: invalid order");
+        usdeAdapter.authorizeOrder(0, order);
+        order.beneficiary = address(usdeAdapter);
+        order.benefactor = stranger;
+        vm.expectRevert("Adapter: invalid order");
+        usdeAdapter.authorizeOrder(0, order);
+        order.benefactor = address(usdeAdapter);
+        order.collateral_asset = address(usde);
+        vm.expectRevert("Adapter: invalid order");
+        usdeAdapter.authorizeOrder(0, order);
+        order.collateral_asset = address(usdc);
+        order.usde_amount = 99e18;
+        vm.expectRevert("Adapter: invalid order");
+        usdeAdapter.authorizeOrder(0, order);
+        order.usde_amount = 100e18;
+        order.collateral_amount = 99e6;
+        vm.expectRevert("Adapter: excessive fee");
+        usdeAdapter.authorizeOrder(0, order);
+        order.collateral_amount = 100e6;
+        order.order_type = IEthenaMinting.OrderType.MINT;
+        vm.expectRevert("Adapter: invalid order");
+        usdeAdapter.authorizeOrder(0, order);
+        order.order_type = IEthenaMinting.OrderType.REDEEM;
+        order.expiry = uint120(block.timestamp - 1);
+        vm.expectRevert("Adapter: invalid order");
+        usdeAdapter.authorizeOrder(0, order);
+    }
+
+    function test_Nonces_RejectZeroAliasAndReuse() public {
+        usde.mint(address(arm), 200e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        IEthenaMinting.Order memory order = _order(usdeAdapter, 100e18, 100e6, 0);
+        vm.expectRevert("Adapter: invalid nonce");
+        usdeAdapter.authorizeOrder(0, order);
+        order.nonce = uint128(type(uint64).max) + 2;
+        vm.expectRevert("Adapter: invalid nonce");
+        usdeAdapter.authorizeOrder(0, order);
+        order.nonce = 1;
+        usdeAdapter.authorizeOrder(0, order);
+        vm.expectRevert("Adapter: invalid nonce");
+        usdeAdapter.authorizeOrder(1, order);
+    }
+
+    function test_Cancel_ReplacesExpiredOrderAndRevokesSignature() public {
+        usde.mint(address(arm), 100e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        IEthenaMinting.Order memory oldOrder = _order(usdeAdapter, 100e18, 100e6, 1);
+        usdeAdapter.authorizeOrder(0, oldOrder);
+        usdeAdapter.cancelOrder(0);
+        assertEq(usdeAdapter.isValidSignature(minting.hashOrder(oldOrder), ""), bytes4(0xffffffff));
+        vm.expectRevert("Minting: invalid signature");
+        _execute(oldOrder);
+        IEthenaMinting.Order memory replacement = _order(usdeAdapter, 100e18, 99.9e6, 2);
+        usdeAdapter.authorizeOrder(0, replacement);
+        _execute(replacement);
+        vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
+        usdeAdapter.cancelOrder(0);
+        arm.claimBaseAssetRedeem(address(usde), 100e18);
+        assertFalse(usdeAdapter.approvedOrders(minting.hashOrder(replacement)));
+    }
+
+    function test_Donation_DoesNotMakeUnexecutedOrderClaimable() public {
+        usde.mint(address(arm), 100e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        usdeAdapter.authorizeOrder(0, _order(usdeAdapter, 100e18, 100e6, 1));
+        usdc.mint(address(usdeAdapter), 100e6);
+        vm.expectRevert("Adapter: order not executed");
+        arm.claimBaseAssetRedeem(address(usde), 100e18);
+        assertEq(usde.balanceOf(address(usdeAdapter)), 100e18);
+    }
+
+    function test_NonceCheck_PropagatesUnexpectedFailure() public {
+        usde.mint(address(arm), 100e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        usdeAdapter.authorizeOrder(0, _order(usdeAdapter, 100e18, 100e6, 1));
+        minting.setFailNonceCheck(true);
+        vm.expectRevert("Minting: unavailable");
+        arm.claimBaseAssetRedeem(address(usde), 100e18);
+    }
+
+    function test_AccessControl() public {
+        vm.startPrank(stranger);
+        vm.expectRevert("Adapter: only ARM");
+        usdeAdapter.requestRedeem(100e18);
+        vm.expectRevert("Adapter: only ARM");
+        susdeAdapter.requestRedeem(100e18);
+        vm.expectRevert("Adapter: only ARM");
+        susdeAdapter.redeem(100e18);
+        vm.expectRevert(OwnableOperable.OnlyOperatorOrOwner.selector);
+        susdeAdapter.claimUnstake(0);
+        vm.expectRevert(OwnableOperable.OnlyOperatorOrOwner.selector);
+        usdeAdapter.cancelOrder(0);
+        vm.stopPrank();
+        IEthenaMinting.Order memory order = _order(usdeAdapter, 100e18, 100e6, 1);
+        vm.prank(stranger);
+        vm.expectRevert(OwnableOperable.OnlyOperatorOrOwner.selector);
+        usdeAdapter.authorizeOrder(0, order);
+    }
+
+    function test_Initialization_CannotBeRepeatedOrInitializeImplementation() public {
+        vm.expectRevert();
+        usdeAdapter.initialize(address(this), 0);
+        USDeAssetAdapter implementation =
+            new USDeAssetAdapter(address(arm), address(usde), address(usdc), address(minting));
+        vm.expectRevert();
+        implementation.initialize(address(this), 0);
+    }
+
+    function test_Conversions_DecimalsAndRounding() public view {
+        assertEq(usdeAdapter.convertToAssets(1e18 + 1), 1e6);
+        assertEq(usdeAdapter.convertToShares(1e6), 1e18);
+        assertEq(susdeAdapter.convertToAssets(80e18), 100e6);
+        assertEq(susdeAdapter.convertToShares(100e6), 80e18);
+    }
+
+    function test_Swaps_UseUSDCDecimalsAndSUSDeExchangeRate() public {
+        susde.mint(address(this), 80e18);
+        susde.approve(address(arm), 80e18);
+        address[] memory path = new address[](2);
+        path[0] = address(susde);
+        path[1] = address(usdc);
+        uint256[] memory amounts = arm.swapExactTokensForTokens(80e18, 99.9e6, path, address(this), block.timestamp);
+        assertEq(amounts[1], 99.9e6);
+        assertEq(susde.balanceOf(address(arm)), 80e18);
+        path[0] = address(usdc);
+        path[1] = address(susde);
+        amounts = arm.swapExactTokensForTokens(100e6, 80e18, path, address(this), block.timestamp);
+        assertEq(amounts[1], 80e18);
+
+        usde.mint(address(this), 100e18);
+        usde.approve(address(arm), 100e18);
+        path[0] = address(usde);
+        path[1] = address(usdc);
+        amounts = arm.swapExactTokensForTokens(100e18, 99.9e6, path, address(this), block.timestamp);
+        assertEq(amounts[1], 99.9e6);
+        path[0] = address(usdc);
+        path[1] = address(usde);
+        amounts = arm.swapExactTokensForTokens(100e6, 100e18, path, address(this), block.timestamp);
+        assertEq(amounts[1], 100e18);
+    }
+
+    function test_ZeroAndDustRequestsRevert() public {
+        vm.startPrank(address(arm));
+        vm.expectRevert("Adapter: zero shares");
+        usdeAdapter.requestRedeem(0);
+        vm.expectRevert("Adapter: zero shares");
+        susdeAdapter.requestRedeem(0);
+        vm.stopPrank();
+        usde.mint(address(arm), 1e12 - 1);
+        vm.expectRevert("Adapter: amount too small");
+        arm.requestBaseAssetRedeem(address(usde), 1e12 - 1);
+        assertEq(usde.balanceOf(address(arm)), 1e12 - 1);
+    }
+
+    function testFuzz_USDe_Accounting(uint128 amount, uint16 feeBps) public {
+        amount = uint128(bound(amount, 1e12, 1_000e18));
+        feeBps = uint16(bound(feeBps, 0, 10));
+        usde.mint(address(arm), amount);
+        uint256 expected = uint256(amount) / 1e12;
+        uint128 received = uint128(uint256(amount) * (10_000 - feeBps) / (10_000 * 1e12));
+        vm.assume(received > 0);
+        uint256 beforeAssets = arm.totalAssets();
+        arm.requestBaseAssetRedeem(address(usde), amount);
+        _settle(usdeAdapter, 0, amount, received);
+        arm.claimBaseAssetRedeem(address(usde), amount);
+        assertEq(arm.totalAssets(), beforeAssets - (expected - received));
+    }
+}

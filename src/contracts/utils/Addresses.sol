@@ -54,6 +54,9 @@ library Mainnet {
     // Merkle Distributor
     address public constant MERKLE_DISTRIBUTOR = 0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae;
 
+    // Ethena
+    address public constant ETHENA_MINTING = 0xe3490297a08d6fC8Da46Edb7B6142E4F461b62D3;
+
     // Paxos
     // Placeholder Paxos deposit address the Stables ARM adapters redeem to.
     // TODO: replace with the real Paxos deposit address once Paxos provides it.
