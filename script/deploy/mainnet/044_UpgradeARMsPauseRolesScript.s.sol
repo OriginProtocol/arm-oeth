@@ -9,6 +9,8 @@ import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
 
 // Deployment
 import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s.sol";
+import {GovHelper, GovProposal} from "script/deploy/helpers/GovHelper.sol";
+import {State} from "script/deploy/helpers/DeploymentTypes.sol";
 
 /// @title Split the ARM pause and unpause roles
 /// @notice Upgrades the WETH and USDC ARMs to the AbstractARM implementation that separates pausing
@@ -31,8 +33,11 @@ import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s
 ///        avoids it because its idempotency check short-circuits before upgrading.
 ///      - OETH_ARM (legacy, no pause) and ETH_ARM (unused, holds only the dead-shares seed).
 ///
-///      Both ARMs in scope are owned by a multisig directly, so no governance proposal is needed.
-contract $043_UpgradeARMsPauseRolesScript is AbstractDeployScript("043_UpgradeARMsPauseRolesScript") {
+///      WETH_ARM is Timelock-owned and upgraded through governance. USDC_ARM is owned by the
+///      5/8 multisig, whose upgrade is simulated in _fork().
+contract $044_UpgradeARMsPauseRolesScript is AbstractDeployScript("044_UpgradeARMsPauseRolesScript") {
+    using GovHelper for GovProposal;
+
     MultiAssetARM public wethARMImpl;
     MultiAssetARM public usdcARMImpl;
 
@@ -53,12 +58,32 @@ contract $043_UpgradeARMsPauseRolesScript is AbstractDeployScript("043_UpgradeAR
         _recordDeployment("USDC_ARM_IMPL", address(usdcARMImpl));
     }
 
-    /// @notice Both ARMs are owned by a multisig directly, so we simulate their upgrade with a prank.
-    ///         On real deployment the multisig executes upgradeTo + setPauseRoles as a single batched
-    ///         Safe transaction. Batching matters: between the two calls the role slots are still
-    ///         address(0), so unpause would briefly narrow back to owner-only.
+    function _buildGovernanceProposal() internal override {
+        address wethARM = resolver.resolve("WETH_ARM");
+        require(Proxy(payable(wethARM)).owner() == Mainnet.TIMELOCK, "Unexpected WETH ARM owner");
+        // A submitted proposal may already be executed while its metadata is still pending.
+        if (Proxy(payable(wethARM)).implementation() != resolver.resolve("WETH_ARM_IMPL")) {
+            _assertRoleSlotsFree(wethARM);
+        }
+
+        govProposal.setDescription("Upgrade WETH ARM and configure fast pause and unpause roles");
+        govProposal.action(
+            wethARM, "upgradeToAndCall(address,bytes)", abi.encode(resolver.resolve("WETH_ARM_IMPL"), _pauseRolesData())
+        );
+    }
+
+    /// @dev Replaying a pending proposal must also simulate the separate USDC Safe transaction.
+    function handleGovernanceProposal() external override {
+        _buildGovernanceProposal();
+        GovHelper.simulate(log, govProposal);
+        State executionState = resolver.getState();
+        if (executionState == State.FORK_TEST || executionState == State.FORK_DEPLOYING) _fork();
+    }
+
+    /// @notice Governance upgrades WETH before this hook. The 5/8 multisig must separately call
+    ///         USDC_ARM.upgradeToAndCall(USDC_ARM_IMPL, setPauseRoles calldata), atomically setting
+    ///         the roles alongside the upgrade. This hook simulates that Safe transaction.
     function _fork() internal override {
-        _upgradeAndSetRoles("WETH_ARM", "WETH_ARM_IMPL");
         _upgradeAndSetRoles("USDC_ARM", "USDC_ARM_IMPL");
 
         // Behavioural assertions (2/8 can pause but not unpause, 5/8 can unpause) live in the smoke
@@ -75,20 +100,21 @@ contract $043_UpgradeARMsPauseRolesScript is AbstractDeployScript("043_UpgradeAR
         // Idempotent: the deployment runner can replay pending multisig actions on forks.
         if (armProxy.implementation() == armImpl) return;
 
-        // Guard the storage assumption this upgrade depends on. The new `guardian` and
-        // `adminMultisig` occupy slots 62 and 63, taken from the AbstractARM gap. If the deployed
-        // layout ever diverges from the current source, those slots hold live data and this upgrade
-        // would corrupt it, so fail loudly instead. This is exactly the condition that rules
-        // ETHENA_ARM out of scope.
-        require(vm.load(address(armProxy), bytes32(uint256(62))) == 0, "slot 62 not free");
-        require(vm.load(address(armProxy), bytes32(uint256(63))) == 0, "slot 63 not free");
+        require(armProxy.owner() == Mainnet.MULTISIG_5_OF_8, "Unexpected USDC ARM owner");
+        _assertRoleSlotsFree(address(armProxy));
 
-        // Prank the live owner rather than a hardcoded Safe. Ownership of these proxies has moved
-        // since they were deployed, so the deploy scripts are not the source of truth for it.
-        vm.startPrank(armProxy.owner());
-        armProxy.upgradeTo(armImpl);
-        AbstractARM(payable(address(armProxy))).setPauseRoles(Mainnet.MULTISIG_2_OF_8, Mainnet.MULTISIG_5_OF_8);
-        vm.stopPrank();
+        vm.prank(Mainnet.MULTISIG_5_OF_8);
+        armProxy.upgradeToAndCall(armImpl, _pauseRolesData());
+    }
+
+    /// @dev The new roles occupy slots 62 and 63, taken from the AbstractARM gap.
+    function _assertRoleSlotsFree(address arm) internal view {
+        require(vm.load(arm, bytes32(uint256(62))) == 0, "slot 62 not free");
+        require(vm.load(arm, bytes32(uint256(63))) == 0, "slot 63 not free");
+    }
+
+    function _pauseRolesData() internal pure returns (bytes memory) {
+        return abi.encodeCall(AbstractARM.setPauseRoles, (Mainnet.MULTISIG_2_OF_8, Mainnet.MULTISIG_5_OF_8));
     }
 
     /// @dev Confirm the roles landed. Read-only: this must not mutate ARM state, because the smoke

@@ -37,7 +37,6 @@ At a minimum, set:
 | Variable | Purpose |
 |----------|---------|
 | `MAINNET_URL` | Ethereum RPC endpoint (required for fork tests, smoke tests, simulation, and mainnet deploys) |
-| `SONIC_URL` | Sonic RPC endpoint (required for Sonic deploys) |
 | `DEPLOYER_ADDRESS` | Address corresponding to your deployer private key |
 | `ETHERSCAN_API_KEY` | Needed for contract verification on mainnet (`--verify` flag) |
 
@@ -67,7 +66,6 @@ All three identifiers **must match exactly** — if they drift, the script will 
 
 Place the file in the correct network folder:
 - Ethereum Mainnet → `script/deploy/mainnet/`
-- Sonic → `script/deploy/sonic/`
 
 ### Minimal template
 
@@ -144,9 +142,6 @@ What to look for:
 ```bash
 # Mainnet simulation
 make simulate
-
-# Sonic simulation
-make simulate NETWORK=sonic
 ```
 
 Simulation runs the full deployment pipeline on a fork using `vm.prank` instead of `vm.broadcast`. No real transactions are sent. Governance proposals are simulated through the entire Governor lifecycle (propose → vote → queue → execute).
@@ -160,12 +155,9 @@ This is identical to a real deployment except nothing goes on-chain. Check the l
 ```bash
 # Ethereum Mainnet
 make deploy-mainnet
-
-# Sonic
-make deploy-sonic
 ```
 
-This broadcasts real transactions and verifies contracts on Etherscan (mainnet) or the block explorer (Sonic).
+This broadcasts real transactions and verifies contracts on Etherscan.
 
 **If your script includes governance actions:**
 - The deploy command will print the `propose()` calldata.
@@ -183,6 +175,17 @@ A successful deployment updates `build/deployments-{chainId}.json` (e.g., `build
 git add build/deployments-1.json
 git commit -m "Add deployment: 017_UpgradeLidoARM"
 ```
+
+### Fast pause roles (deployment 044)
+
+`044_UpgradeARMsPauseRolesScript` deploys new WETH and USDC ARM implementations.
+Submit the generated governance proposal to upgrade the Timelock-owned WETH ARM.
+The 5/8 multisig separately calls `USDC_ARM.upgradeToAndCall(USDC_ARM_IMPL, data)`,
+using `USDC_ARM_IMPL` from `build/deployments-1.json` and
+`data = abi.encodeCall(AbstractARM.setPauseRoles, (MULTISIG_2_OF_8, MULTISIG_5_OF_8))`.
+This sets the roles atomically with each upgrade. Verify both ARMs report the 2/8 as
+`guardian` and the 5/8 as `adminMultisig`, and confirm the USDC Safe transaction before
+considering the deployment complete. Ethena, Lido and EtherFi are outside this upgrade's scope.
 
 ### Governance metadata tracking
 

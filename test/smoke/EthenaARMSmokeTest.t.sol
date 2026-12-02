@@ -3,7 +3,7 @@ pragma solidity ^0.8.36;
 
 import {AbstractSmokeTest} from "./AbstractSmokeTest.sol";
 
-import {IERC20} from "contracts/Interfaces.sol";
+import {IERC20, IFeeSplitter} from "contracts/Interfaces.sol";
 import {EthenaARM} from "contracts/EthenaARM.sol";
 import {EthenaAssetAdapter} from "contracts/adapters/EthenaAssetAdapter.sol";
 import {CapManager} from "contracts/CapManager.sol";
@@ -52,7 +52,10 @@ contract Fork_EthenaARM_Smoke_Test is AbstractSmokeTest {
         assertEq(ethenaARM.symbol(), "ARM-sUSDe-USDe", "Symbol");
         assertEq(ethenaARM.owner(), Mainnet.TIMELOCK, "Owner");
         assertEq(ethenaARM.operator(), operator, "Operator");
-        assertEq(ethenaARM.feeCollector(), Mainnet.BUYBACK_OPERATOR, "Fee collector");
+        assertEq(ethenaARM.feeCollector(), Mainnet.FEE_SPLITTER, "Fee collector");
+        assertTrue(
+            IFeeSplitter(Mainnet.FEE_SPLITTER).isSupported(ethenaARM.liquidityAsset()), "fee asset on FeeSplitter"
+        );
         assertEq((100 * uint256(ethenaARM.fee())) / FEE_SCALE, 20, "Performance fee as a percentage");
 
         assertEq(ethenaARM.liquidityAsset(), Mainnet.USDE, "liquidity asset");
@@ -259,7 +262,8 @@ contract Fork_EthenaARM_Smoke_Test is AbstractSmokeTest {
         _swapExactTokensForTokens(usde, susde, 0.99996e36, 1_000 ether);
 
         vm.prank(operator);
-        ethenaARM.setARMBuffer(5000); // 50%
+        ethenaARM.setARMBuffer(0); // 0%, so all free USDe is allocated
+        _fundReservedWithdrawLiquidity();
         address activeMarket = ethenaARM.activeMarket();
 
         uint256 balanceBefore = IERC20(activeMarket).balanceOf(address(ethenaARM));
@@ -273,7 +277,8 @@ contract Fork_EthenaARM_Smoke_Test is AbstractSmokeTest {
         _swapExactTokensForTokens(usde, susde, 0.99996e36, 1_000 ether);
 
         vm.prank(operator);
-        ethenaARM.setARMBuffer(5000); // 50%
+        ethenaARM.setARMBuffer(0); // 0%, so all free USDe is allocated
+        _fundReservedWithdrawLiquidity();
 
         // Allocate
         uint256 balanceBefore = usde.balanceOf(address(ethenaARM));
@@ -292,6 +297,14 @@ contract Fork_EthenaARM_Smoke_Test is AbstractSmokeTest {
         uint256 balanceAfter = usde.balanceOf(address(ethenaARM));
 
         assertGt(balanceAfter, balanceBefore, "Allocated amount with yield");
+    }
+
+    /// @dev Top up the ARM's USDe so its free liquidity is positive regardless of live fork state.
+    ///      Outstanding LP withdrawals can leave the balance below `reservedWithdrawLiquidity`,
+    ///      in which case `allocate()` tries to withdraw from the market instead of depositing.
+    function _fundReservedWithdrawLiquidity() internal {
+        uint256 balance = usde.balanceOf(address(ethenaARM));
+        deal(address(usde), address(ethenaARM), balance + ethenaARM.reservedWithdrawLiquidity() + 1_000 ether);
     }
 
     /// @dev Advance the adapter's FIFO claim cursor (`nextPendingIndex`) past every pre-existing
@@ -327,5 +340,24 @@ contract Fork_EthenaARM_Smoke_Test is AbstractSmokeTest {
             }
         }
         assertTrue(found, label);
+    }
+
+    function test_collectFees_toFeeSplitter() external {
+        uint256 fees = ethenaARM.feesAccrued();
+        vm.skip(fees == 0);
+
+        // Top up so the collect can't hit InsufficientLiquidity.
+        IERC20 asset = IERC20(ethenaARM.liquidityAsset());
+        deal(
+            address(asset),
+            address(ethenaARM),
+            asset.balanceOf(address(ethenaARM)) + fees + ethenaARM.reservedWithdrawLiquidity()
+        );
+
+        uint256 splitterBefore = asset.balanceOf(Mainnet.FEE_SPLITTER);
+        ethenaARM.collectFees();
+
+        assertEq(asset.balanceOf(Mainnet.FEE_SPLITTER), splitterBefore + fees, "FeeSplitter received fees");
+        assertEq(ethenaARM.feesAccrued(), 0, "fees accrued reset");
     }
 }

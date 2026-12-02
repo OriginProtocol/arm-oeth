@@ -19,8 +19,11 @@ const {
   rangeBuyPrice,
 } = require("../utils/pricing");
 const {
+  exceedsMaxBuyPrice,
+  fallsBelowMinSellPrice,
   haveSwapCapsChanged,
   resolveDexQuoteAmount,
+  shouldUpdatePrices,
 } = require("../utils/priceUpdate");
 
 const log = require("../utils/logger")("task:prices");
@@ -48,6 +51,7 @@ const scaleTo18 = (value, decimals) => value * 10n ** BigInt(18 - decimals);
  * dryrun - if true, will not actually call setPrices on the ARM, just log the target prices
  * base - base asset symbol. eg STETH, WSTETH, EETH, WEETH, SUSDE, OETH, WOETH, OS
  * wrapped - adjust market prices by the adapter conversion rate
+ * buyCapToleranceBps - optional, share of the buy liquidity limit (2500 = 25%) that must be consumed before the limit alone triggers an update
  * @returns
  */
 const setPrices = async (options) => {
@@ -109,6 +113,8 @@ const setPrices = async (options) => {
   let targetBuyPrice;
   let targetSellPrice;
   let offsetSellSpread;
+  let buyPriceWasCappedAtMax = false;
+  let sellPriceWasFlooredAtMin = false;
   // 2. If no buy/sell prices are provided, calculate them using midPrice/1Inch/Curve
   if (!buyPrice && !sellPrice && (midPrice || curve || inch || kyber)) {
     // Set asset options
@@ -333,6 +339,7 @@ const setPrices = async (options) => {
     }
 
     // 2.4 Adjust target buy price based on min/max limits
+    buyPriceWasCappedAtMax = exceedsMaxBuyPrice(targetBuyPrice, maxBuyPrice);
     targetBuyPrice = rangeBuyPrice(targetBuyPrice, minBuyPrice, maxBuyPrice);
 
     // 2.5 Adjust target buy price based on cross price
@@ -365,6 +372,10 @@ const setPrices = async (options) => {
     }
 
     // 2.7 Adjust target sell price based on min/max limits
+    sellPriceWasFlooredAtMin = fallsBelowMinSellPrice(
+      targetSellPrice,
+      minSellPrice,
+    );
     targetSellPrice = rangeSellPrice(
       targetSellPrice,
       minSellPrice,
@@ -411,6 +422,7 @@ const setPrices = async (options) => {
     baseContext,
     targetBuyAmount,
     targetSellAmount,
+    { buyCapToleranceBps: options.buyCapToleranceBps },
   );
   if (baseContext.version === "multiBase") {
     log(`current buy amount : ${config.buyLiquidityRemaining}`);
@@ -421,13 +433,24 @@ const setPrices = async (options) => {
 
   // decide if rates need to be updated
   if (
-    diffSellPrice > toleranceScaled ||
-    diffBuyPrice > toleranceScaled ||
-    swapCapsChanged
+    shouldUpdatePrices({
+      diffSellPrice,
+      diffBuyPrice,
+      toleranceScaled,
+      buyPriceWasCappedAtMax,
+      sellPriceWasFlooredAtMin,
+      swapCapsChanged,
+    })
   ) {
     console.log(`About to update ARM prices`);
     console.log(`sell: ${formatUnits(targetSellPrice, 36)}`);
     console.log(`buy : ${formatUnits(targetBuyPrice, 36)}`);
+    if (buyPriceWasCappedAtMax) {
+      console.log(`Buy price exceeded the maximum and was capped`);
+    }
+    if (sellPriceWasFlooredAtMin) {
+      console.log(`Sell price fell below the minimum and was raised`);
+    }
     if (swapCapsChanged) {
       console.log(`Buy or sell amount has changed`);
     }
@@ -473,45 +496,8 @@ const getLendingMarketAPY = async (market) => {
       address: "${underlyingMorphoMarket}"
       chainId: 1
     ) {
-      address
-      asset {
-        yield {
-          apr
-        }
-      }
       state {
-        apy
-        netApy
-        netApyWithoutRewards
-        dailyApy
-        dailyNetApy
-        weeklyApy
-        weeklyNetApy
-        monthlyApy
-        monthlyNetApy
-        rewards {
-          asset {
-            address
-          }
-          supplyApr
-          yearlySupplyTokens
-        }
-        allocation {
-          supplyAssets
-          supplyAssetsUsd
-          market {
-            uniqueKey
-            state {
-              rewards {
-                asset {
-                  address
-                }
-                supplyApr
-                borrowApr
-              }
-            }
-          }
-        }
+        avgNetApy(lookback: SEVEN_DAYS)
       }
     }
   }`;
@@ -521,6 +507,7 @@ const getLendingMarketAPY = async (market) => {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      "Accept-Encoding": "identity",
     },
     body: JSON.stringify({
       query,
@@ -531,7 +518,7 @@ const getLendingMarketAPY = async (market) => {
   // APR scaled to 1e6
   const apr = Number(
     (1000000n *
-      BigInt(Math.floor(data.data.vaultByAddress.state.weeklyNetApy * 1e18))) /
+      BigInt(Math.floor(data.data.vaultByAddress.state.avgNetApy * 1e18))) /
       BigInt(1e18),
   );
   log(

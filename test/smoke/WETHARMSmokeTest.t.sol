@@ -2,11 +2,13 @@
 pragma solidity ^0.8.36;
 
 import {AbstractSmokeTest} from "./AbstractSmokeTest.sol";
+import {$044_UpgradeARMsPauseRolesScript} from "script/deploy/mainnet/044_UpgradeARMsPauseRolesScript.s.sol";
 
 import {AbstractARM} from "contracts/AbstractARM.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
 import {CapManager} from "contracts/CapManager.sol";
 import {Proxy} from "contracts/Proxy.sol";
+import {IERC20, IFeeSplitter} from "contracts/Interfaces.sol";
 import {Mainnet} from "contracts/utils/Addresses.sol";
 import {Abstract4626MarketWrapper} from "contracts/markets/Abstract4626MarketWrapper.sol";
 
@@ -24,9 +26,10 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
     function test_InitialConfig() external view {
         assertEq(wethARM.name(), "WETH ARM", "name");
         assertEq(wethARM.symbol(), "ARM-WETH", "symbol");
-        assertEq(wethARM.owner(), Mainnet.MULTISIG_5_OF_8, "owner");
+        assertEq(wethARM.owner(), Mainnet.TIMELOCK, "owner");
         assertEq(wethARM.operator(), Mainnet.ARM_TALOS_RELAYER, "operator");
-        assertEq(wethARM.feeCollector(), Mainnet.BUYBACK_OPERATOR, "fee collector");
+        assertEq(wethARM.feeCollector(), Mainnet.FEE_SPLITTER, "fee collector");
+        assertTrue(IFeeSplitter(Mainnet.FEE_SPLITTER).isSupported(wethARM.liquidityAsset()), "fee asset on FeeSplitter");
         assertEq(wethARM.fee(), 2000, "performance fee");
         assertEq(wethARM.liquidityAsset(), Mainnet.WETH, "liquidity asset");
         assertEq(wethARM.claimDelay(), 10 minutes, "claim delay");
@@ -57,8 +60,8 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
         Proxy eethAdapter = Proxy(payable(resolver.resolve("WETH_ARM_EETH_ADAPTER")));
         Proxy weethAdapter = Proxy(payable(resolver.resolve("WETH_ARM_WEETH_ADAPTER")));
 
-        assertEq(eethAdapter.owner(), Mainnet.MULTISIG_5_OF_8, "eETH adapter owner");
-        assertEq(weethAdapter.owner(), Mainnet.MULTISIG_5_OF_8, "weETH adapter owner");
+        assertEq(eethAdapter.owner(), Mainnet.TIMELOCK, "eETH adapter owner");
+        assertEq(weethAdapter.owner(), Mainnet.TIMELOCK, "weETH adapter owner");
         assertEq(
             eethAdapter.implementation(), resolver.resolve("WETH_ARM_EETH_ADAPTER_IMPL"), "eETH adapter implementation"
         );
@@ -80,7 +83,7 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
         assertEq(morphoMarket.market(), Mainnet.MORPHO_WETH_VAULT, "configured Morpho vault");
         assertEq(morphoMarket.market(), lidoMarket.market(), "Lido Morpho vault");
         assertEq(morphoMarket.market(), etherFiMarket.market(), "EtherFi Morpho vault");
-        assertEq(morphoMarket.owner(), Mainnet.MULTISIG_5_OF_8, "market owner");
+        assertEq(morphoMarket.owner(), Mainnet.TIMELOCK, "market owner");
         assertEq(morphoMarket.harvester(), Mainnet.MULTISIG_2_OF_8, "market harvester");
         assertEq(address(morphoMarket.merkleDistributor()), Mainnet.MERKLE_DISTRIBUTOR, "Merkle distributor");
         assertTrue(wethARM.supportedMarkets(address(morphoMarket)), "market supported");
@@ -91,10 +94,24 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
     /// --- pause roles
     //////////////////////////////////////////////////////
 
-    /// @notice The 043 upgrade wires the 2/8 as guardian and the 5/8 as adminMultisig.
+    /// @notice The 044 upgrade wires the 2/8 as guardian and the 5/8 as adminMultisig.
     function test_PauseRolesConfigured() external view {
         assertEq(wethARM.guardian(), Mainnet.MULTISIG_2_OF_8, "guardian is the 2/8");
         assertEq(wethARM.adminMultisig(), Mainnet.MULTISIG_5_OF_8, "adminMultisig is the 5/8");
+    }
+
+    /// @notice Pending metadata can cause an already-executed proposal to be replayed.
+    function test_PauseRolesUpgradeReplay() external {
+        $044_UpgradeARMsPauseRolesScript upgradeScript = new $044_UpgradeARMsPauseRolesScript();
+        upgradeScript.handleGovernanceProposal();
+
+        assertEq(Proxy(payable(address(wethARM))).implementation(), resolver.resolve("WETH_ARM_IMPL"));
+        assertEq(wethARM.guardian(), Mainnet.MULTISIG_2_OF_8);
+        assertEq(wethARM.adminMultisig(), Mainnet.MULTISIG_5_OF_8);
+        MultiAssetARM usdcARM = MultiAssetARM(payable(resolver.resolve("USDC_ARM")));
+        assertEq(Proxy(payable(address(usdcARM))).implementation(), resolver.resolve("USDC_ARM_IMPL"));
+        assertEq(usdcARM.guardian(), Mainnet.MULTISIG_2_OF_8);
+        assertEq(usdcARM.adminMultisig(), Mainnet.MULTISIG_5_OF_8);
     }
 
     /// @notice The 2/8 gets a no-delay pause, but must not be able to re-open the ARM. Together with
@@ -135,10 +152,10 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
     ///         hold sane values: a layout shift shows up here first.
     function test_StorageLayoutPreservedAcrossUpgrade() external view {
         // Slots 59-61, immediately before the new roles.
-        assertEq(wethARM.feeCollector(), Mainnet.BUYBACK_OPERATOR, "feeCollector (slot 59) intact");
+        assertEq(wethARM.feeCollector(), Mainnet.FEE_SPLITTER, "feeCollector (slot 59) intact");
         assertEq(
             uint256(vm.load(address(wethARM), bytes32(uint256(59)))),
-            uint256(uint160(Mainnet.BUYBACK_OPERATOR)),
+            uint256(uint160(Mainnet.FEE_SPLITTER)),
             "slot 59 raw"
         );
         assertGe(wethARM.withdrawsQueuedShares(), wethARM.withdrawsClaimedShares(), "slot 60 queue invariant");
@@ -168,5 +185,24 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
         assertEq(peggedToLiquidityAsset, pegged, "pegged");
         assertEq(baseAssetDecimals, 18, "base asset decimals");
         assertEq(adapter, resolver.resolve(adapterName), "adapter");
+    }
+
+    function test_collectFees_toFeeSplitter() external {
+        uint256 fees = wethARM.feesAccrued();
+        vm.skip(fees == 0);
+
+        // Top up so the collect can't hit InsufficientLiquidity.
+        IERC20 asset = IERC20(wethARM.liquidityAsset());
+        deal(
+            address(asset),
+            address(wethARM),
+            asset.balanceOf(address(wethARM)) + fees + wethARM.reservedWithdrawLiquidity()
+        );
+
+        uint256 splitterBefore = asset.balanceOf(Mainnet.FEE_SPLITTER);
+        wethARM.collectFees();
+
+        assertEq(asset.balanceOf(Mainnet.FEE_SPLITTER), splitterBefore + fees, "FeeSplitter received fees");
+        assertEq(wethARM.feesAccrued(), 0, "fees accrued reset");
     }
 }
