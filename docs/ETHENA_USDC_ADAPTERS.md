@@ -105,11 +105,10 @@ requests and orders are isolated from the legacy adapter's storage and queue.
 
 ## Talos withdrawal actions
 
-The USDC actions support both Paxos (PYUSD/USDG) and Ethena (USDe/sUSDe). With
-`--bases all` (the default), request and claim actions discover the registered
-base assets on-chain. Explicit base lists remain supported. The settlement
-action discovers only registered Ethena bases. The legacy Ethena ARM actions
-are unchanged.
+The USDC request and claim actions default to the Paxos bases `PYUSD,USDG`.
+Select `--bases USDE,SUSDE` for Ethena or use `--bases all` to discover all
+supported bases registered on-chain. The settlement action defaults to
+discovering registered Ethena bases.
 
 Run these as separate recurring Talos actions, in this order:
 

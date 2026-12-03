@@ -9,7 +9,9 @@ const {
 } = require("./ethenaUSDCQueue");
 
 const ethenaBases = ["USDE", "SUSDE"];
-const supportedBases = ["PYUSD", "USDG", ...ethenaBases];
+const paxosBases = ["PYUSD", "USDG"];
+const supportedBases = [...paxosBases, ...ethenaBases];
+const DEFAULT_USDC_WITHDRAW_BASES = paxosBases.join(",");
 
 const usdcWithdrawalProtocol = (symbol) => {
   const base = normalizeBaseSymbol(symbol);
@@ -20,8 +22,8 @@ const usdcWithdrawalProtocol = (symbol) => {
 
 const usdcWithdrawBases = async ({
   arm,
-  bases = "all",
   ethenaOnly = false,
+  bases = ethenaOnly ? "all" : DEFAULT_USDC_WITHDRAW_BASES,
 }) => {
   const discovered = bases === "all";
   const symbols = discovered
@@ -53,6 +55,7 @@ const claimUSDCWithdrawals = (options) =>
   route(options, claimPaxosWithdrawals, claimEthenaUSDCWithdrawals);
 
 module.exports = {
+  DEFAULT_USDC_WITHDRAW_BASES,
   usdcWithdrawBases,
   requestUSDCWithdrawals,
   claimUSDCWithdrawals,

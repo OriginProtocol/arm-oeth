@@ -158,7 +158,7 @@ const fixture = () => {
   };
 };
 
-test("USDC routing distinguishes Paxos and both Ethena bases and discovers registrations", async () => {
+test("USDC withdrawal routing defaults to Paxos and supports explicit Ethena bases and discovery", async () => {
   assert.equal(usdcWithdrawalProtocol("USDE"), "ethena");
   assert.equal(usdcWithdrawalProtocol("SUSDE"), "ethena");
   assert.equal(usdcWithdrawalProtocol("PYUSD"), "paxos");
@@ -167,7 +167,8 @@ test("USDC routing distinguishes Paxos and both Ethena bases and discovers regis
   const arm = {
     getBaseAssets: async () => [mainnet.PYUSD, mainnet.USDe, mainnet.sUSDe],
   };
-  assert.deepEqual(await usdcWithdrawBases({ arm }), [
+  assert.deepEqual(await usdcWithdrawBases({}), ["PYUSD", "USDG"]);
+  assert.deepEqual(await usdcWithdrawBases({ arm, bases: "all" }), [
     "PYUSD",
     "USDE",
     "SUSDE",
