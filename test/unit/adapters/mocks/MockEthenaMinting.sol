@@ -12,6 +12,8 @@ contract MockEthenaMinting is IEthenaMinting {
     mapping(address => mapping(uint64 => bool)) public usedNonces;
     mapping(address => bool) public whitelisted;
     bool public failNonceCheck;
+    bool public redeemPaused;
+    bool public relayerRevoked;
 
     constructor(address _usde) {
         usde = _usde;
@@ -20,6 +22,18 @@ contract MockEthenaMinting is IEthenaMinting {
 
     function setWhitelisted(address account) external {
         whitelisted[account] = true;
+    }
+
+    function removeWhitelisted(address account) external {
+        whitelisted[account] = false;
+    }
+
+    function setRedeemPaused(bool paused) external {
+        redeemPaused = paused;
+    }
+
+    function setRelayerRevoked(bool revoked) external {
+        relayerRevoked = revoked;
     }
 
     function setFailNonceCheck(bool fail) external {
@@ -37,7 +51,8 @@ contract MockEthenaMinting is IEthenaMinting {
     }
 
     function redeem(Order calldata order, Signature calldata signature) external {
-        require(msg.sender == relayer, "Minting: only relayer");
+        require(!redeemPaused, "Minting: redeem paused");
+        require(msg.sender == relayer && !relayerRevoked, "Minting: only relayer");
         require(whitelisted[order.benefactor], "Minting: not whitelisted");
         require(order.order_type == OrderType.REDEEM && order.expiry >= block.timestamp, "Minting: invalid order");
         require(signature.signature_type == SignatureType.EIP1271, "Minting: wrong signature type");
