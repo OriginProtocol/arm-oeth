@@ -122,8 +122,10 @@ command before each run (see notes in `seed_schedules.sql`).
 
 | Action                           | Description                                                                          |
 | -------------------------------- | ------------------------------------------------------------------------------------ |
-| `pause`                          | Pause an Ethereum ARM (`--arm lido`, `etherfi`, `ethena`, `oeth`, `usdc`, or `weth`) |
+| `pause`                          | Pause an Ethereum ARM (`--arm lido`, `ethena`, `oeth`, `usdc`, or `weth`)            |
 | `claimRedeem`                    | Claim matured LP redeem requests on behalf of users (`--arm`, `--ids`)               |
 | `setARMBufferAction`             | Set the ARM buffer (`--arm`, `--buffer`)                                             |
 | `setLiquidityProviderCapsAction` | Set liquidity-provider caps (`--arm`, `--accounts`, `--cap`)                         |
 | `setTotalAssetsCapAction`        | Set the total-assets cap (`--arm`, `--cap`)                                          |
+
+The shared `pause` command also accepts `--arm etherfi` for the retired standalone proxy.

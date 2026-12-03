@@ -78,7 +78,7 @@ All ARMs are deployed behind `Proxy.sol` (EIP-1967) for upgradeability.
 
 ## Deployment
 
-Deployment scripts are in `script/deploy/` organized by chain (`mainnet/`). Numbered scripts (e.g. `011_DeployEtherFiARMScript.s.sol`) are auto-discovered and ordered by `DeployManager.s.sol`. See `script/deploy/ARCHITECTURE.md` for the full deployment framework documentation.
+Deployment scripts are in `script/deploy/` organized by chain (`mainnet/`). Numbered scripts (e.g. `038_DeployWETHARMScript.s.sol`) are auto-discovered and ordered by `DeployManager.s.sol`. See `script/deploy/ARCHITECTURE.md` for the full deployment framework documentation.
 
 ```bash
 make deploy-mainnet       # Mainnet with verification
