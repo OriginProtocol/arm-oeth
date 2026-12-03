@@ -127,16 +127,32 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 ## USDC ARM — mainnet
 
-| Action                    | Cron          | Description                                                          |
-| ------------------------- | ------------- | -------------------------------------------------------------------- |
-| `autoRequestUSDCWithdraw` | `14 * * * *`  | Request and submit Paxos redemptions of PYUSD/USDG from the USDC ARM |
-| `autoClaimUSDCWithdraw`   | `44 * * * *`  | Claim USDC settled by Paxos redemptions for the USDC ARM             |
-| `collectUSDCFees`         | `50 23 * * *` | Collect fees from USDC ARM                                           |
-| `allocateUSDC`            | `26 * * * *`  | Allocate liquidity for USDC ARM                                      |
-| `setPricesUSDCPYUSD`      | `6 * * * *`   | Set PYUSD prices; optional tranche/ladder mode                        |
-| `setPricesUSDCUSDG`       | `6 * * * *`   | Set USDG prices; optional tranche/ladder mode                         |
-| `setPricesUSDCUSDE`       | Not scheduled | Set USDe prices; optional tranche/ladder mode                         |
-| `setPricesUSDCSUSDE`      | Not scheduled | Set sUSDe prices using its exchange rate; optional tranche/ladder mode |
+| Action                     | Cron          | Description                                                                         |
+| -------------------------- | ------------- | ----------------------------------------------------------------------------------- |
+| `autoRequestUSDCWithdraw`  | `14 * * * *`  | Submit Paxos redemptions by default. Queue Ethena redemptions when selected.        |
+| `settleUSDCEthenaWithdraw` | Not scheduled | Release matured sUSDe cooldowns and authorize and submit Ethena RFQs.               |
+| `autoClaimUSDCWithdraw`    | `44 * * * *`  | Claim settled Paxos redemptions by default. Claim Ethena redemptions when selected. |
+| `collectUSDCFees`          | `50 23 * * *` | Collect fees from USDC ARM                                                          |
+| `allocateUSDC`             | `26 * * * *`  | Allocate liquidity for USDC ARM                                                     |
+| `setPricesUSDCPYUSD`       | `6 * * * *`   | Set PYUSD prices; optional tranche/ladder mode                                      |
+| `setPricesUSDCUSDG`        | `6 * * * *`   | Set USDG prices; optional tranche/ladder mode                                       |
+| `setPricesUSDCUSDE`        | Not scheduled | Set USDe prices; optional tranche/ladder mode                                       |
+| `setPricesUSDCSUSDE`       | Not scheduled | Set sUSDe prices using its exchange rate; optional tranche/ladder mode              |
+
+Request and claim default to `--bases PYUSD,USDG`. Use `--bases USDE,SUSDE` to
+opt in to Ethena or `--bases all` to discover all supported registered bases.
+For Ethena, the claim action's `--max-requests` defaults to 20 whole FIFO
+requests per adapter. Run settlement between request and claim. See the
+[Ethena rollout and scheduling instructions](ETHENA_USDC_ADAPTERS.md#talos-withdrawal-actions).
+
+The settlement action accepts the following flags.
+
+| Flag                | Default  | Description                                                          |
+| ------------------- | -------- | -------------------------------------------------------------------- |
+| `--bases`           | `all`    | Discover registered Ethena bases or select `USDE`, `SUSDE`, or both. |
+| `--max-requests`    | `20`     | Maximum pending requests to inspect per adapter.                     |
+| `--order-ttl`       | `120`    | RFQ validity in seconds, up to 900.                                  |
+| `--lookback-blocks` | `10_000` | Blocks to search when recovering an existing RFQ authorization.      |
 
 ## WETH ARM — mainnet
 
