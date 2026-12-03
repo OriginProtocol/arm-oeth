@@ -15,6 +15,13 @@ import {MockStakedUSDe} from "../mocks/MockStakedUSDe.sol";
 import {MockEthenaMinting} from "../mocks/MockEthenaMinting.sol";
 
 contract Unit_EthenaUSDCAssetAdapter_Test is Test {
+    enum SettlementFailure {
+        Paused,
+        WhitelistRevoked,
+        RelayerRevoked,
+        InsufficientLiquidity
+    }
+
     MockERC20 internal usde;
     MockERC20 internal usdc;
     MockStakedUSDe internal susde;
@@ -282,6 +289,123 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         minting.setFailNonceCheck(true);
         vm.expectRevert("Minting: unavailable");
         arm.claimBaseAssetRedeem(address(usde), 100e18);
+    }
+
+    function test_Settlement_Paused_PreservesPendingRequestsAndRecovers() public {
+        _testSettlementFailure(SettlementFailure.Paused);
+    }
+
+    function test_Settlement_WhitelistRevoked_PreservesPendingRequestsAndRecovers() public {
+        _testSettlementFailure(SettlementFailure.WhitelistRevoked);
+    }
+
+    function test_Settlement_RelayerRevoked_PreservesPendingRequestsAndRecovers() public {
+        _testSettlementFailure(SettlementFailure.RelayerRevoked);
+    }
+
+    function test_Settlement_InsufficientLiquidity_RollsBackBurnAndNonceAndRecovers() public {
+        _testSettlementFailure(SettlementFailure.InsufficientLiquidity);
+    }
+
+    /// @dev Exercise each outage with USDe, zero-day sUSDe, and matured native-cooldown sUSDe.
+    function _testSettlementFailure(SettlementFailure failure) internal {
+        for (uint256 mode; mode < 3; ++mode) {
+            bool isUSDe = mode == 0;
+            AbstractEthenaUSDCAssetAdapter adapter =
+                isUSDe ? AbstractEthenaUSDCAssetAdapter(address(usdeAdapter)) : susdeAdapter;
+            address base = isUSDe ? address(usde) : address(susde);
+            uint256 shares = isUSDe ? 100e18 : 80e18;
+            if (isUSDe) {
+                usde.mint(address(arm), shares);
+            } else {
+                susde.setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
+                susde.mint(address(arm), shares);
+            }
+            uint256 id = adapter.totalRequests();
+            uint256 beforeAssets = arm.totalAssets();
+            uint256 beforeCash = usdc.balanceOf(address(arm));
+            arm.requestBaseAssetRedeem(base, shares);
+            if (mode == 2) {
+                vm.warp(block.timestamp + 1 days);
+                susdeAdapter.claimUnstake(id);
+            }
+            IEthenaMinting.Order memory order = _order(adapter, 100e18, 99.9e6, uint128(id + 1));
+            adapter.authorizeOrder(id, order);
+
+            uint256 liquidity = usdc.balanceOf(address(minting));
+            bytes memory expectedRevert;
+            if (failure == SettlementFailure.Paused) {
+                minting.setRedeemPaused(true);
+                expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: redeem paused");
+            } else if (failure == SettlementFailure.WhitelistRevoked) {
+                minting.removeWhitelisted(address(adapter));
+                expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: not whitelisted");
+            } else if (failure == SettlementFailure.RelayerRevoked) {
+                minting.setRelayerRevoked(true);
+                expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: only relayer");
+            } else {
+                usdc.burn(address(minting), liquidity);
+                // Solmate's ERC20 reverts on balance underflow after the mock burns USDe and consumes the nonce.
+                expectedRevert = abi.encodeWithSignature("Panic(uint256)", 0x11);
+            }
+
+            bytes32 pendingState = _settlementState(adapter, base, id);
+            vm.expectRevert(expectedRevert);
+            _execute(order);
+            assertFalse(adapter.orderExecuted(id), "failed execution must not consume nonce");
+            assertTrue(adapter.approvedOrders(minting.hashOrder(order)), "authorization remains retryable");
+            assertEq(_settlementState(adapter, base, id), pendingState, "settlement failure preserves state");
+
+            vm.expectRevert("Adapter: order not executed");
+            arm.claimBaseAssetRedeem(base, shares);
+            assertEq(_settlementState(adapter, base, id), pendingState, "failed ARM claim preserves state");
+
+            if (failure == SettlementFailure.Paused) minting.setRedeemPaused(false);
+            else if (failure == SettlementFailure.WhitelistRevoked) minting.setWhitelisted(address(adapter));
+            else if (failure == SettlementFailure.RelayerRevoked) minting.setRelayerRevoked(false);
+            else usdc.mint(address(minting), liquidity);
+
+            // Retry the exact authorized order and claim the original request after recovery.
+            _execute(order);
+            assertTrue(adapter.orderExecuted(id));
+            (uint256 claimed, uint256 expected, uint256 received) = arm.claimBaseAssetRedeem(base, shares);
+            assertEq(claimed, shares);
+            assertEq(expected, 100e6);
+            assertEq(received, 99.9e6);
+            assertEq(usdc.balanceOf(address(arm)), beforeCash + received);
+            assertEq(arm.totalAssets(), beforeAssets - 0.1e6);
+            assertEq(adapter.nextPendingIndex(), id + 1);
+            assertFalse(adapter.approvedOrders(minting.hashOrder(order)));
+            assertEq(usde.balanceOf(address(adapter)), 0);
+            assertEq(usdc.balanceOf(address(adapter)), 0);
+            (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(base);
+            assertEq(pending, 0);
+        }
+    }
+
+    /// @dev Include the request, FIFO cursor, ARM pending accounting, token balances and USDe supply.
+    function _settlementState(AbstractEthenaUSDCAssetAdapter adapter, address base, uint256 id)
+        internal
+        view
+        returns (bytes32)
+    {
+        (bool ok, bytes memory request) = address(adapter).staticcall(abi.encodeWithSignature("requests(uint256)", id));
+        assertTrue(ok);
+        (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(base);
+        bytes32 accounting = keccak256(
+            abi.encode(request, adapter.nextPendingIndex(), adapter.totalRequests(), pending, arm.totalAssets())
+        );
+        return keccak256(
+            abi.encode(
+                accounting,
+                usdc.balanceOf(address(arm)),
+                usdc.balanceOf(address(adapter)),
+                usdc.balanceOf(address(minting)),
+                usde.balanceOf(address(adapter)),
+                usde.balanceOf(address(minting)),
+                usde.totalSupply()
+            )
+        );
     }
 
     function test_AccessControl() public {
