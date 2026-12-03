@@ -12,7 +12,7 @@ import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s
 /// @notice Deploy USDe and sUSDe adapters for the USDC ARM. Each proxy needs Ethena whitelisting.
 /// @dev The ARM owner's registration transactions are simulated in _fork(). Both swap limits start at zero.
 ///      Deployment does not migrate funds or disable the legacy Ethena ARM.
-contract $046_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("046_DeployUSDCEthenaAdaptersScript") {
+contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_DeployUSDCEthenaAdaptersScript") {
     /// @dev Maximum RFQ discount including gas: 10 = 0.1%. Owner can tune this before activation.
     uint256 internal constant MAX_REDEEM_FEE_BPS = 10;
 
