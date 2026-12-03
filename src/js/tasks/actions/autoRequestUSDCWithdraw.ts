@@ -2,7 +2,11 @@ import { ethers } from "ethers";
 import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
-import { requestUSDCWithdrawals, usdcWithdrawBases } from "../usdcQueue";
+import {
+  DEFAULT_USDC_WITHDRAW_BASES,
+  requestUSDCWithdrawals,
+  usdcWithdrawBases,
+} from "../usdcQueue";
 import { runForBases } from "../../utils/priceActionUtils";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
@@ -17,7 +21,7 @@ action({
       .addOptionalParam(
         "bases",
         "Comma-separated bases (PYUSD,USDG,USDE,SUSDE), or all registered bases.",
-        "all",
+        DEFAULT_USDC_WITHDRAW_BASES,
         types.string,
       )
       .addOptionalParam(
