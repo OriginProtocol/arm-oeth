@@ -28,6 +28,8 @@ addresses.mainnet.USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 addresses.mainnet.USDT = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
 addresses.mainnet.PYUSD = "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8";
 addresses.mainnet.USDG = "0xe343167631d89B6Ffc58B88d6b7fB0228795491D";
+// Open Standard's Open USD, issued by Bridge. Not Origin Dollar (OUSD).
+addresses.mainnet.OpenUSD = "0x9f6F3991D525015a6F8CaF062C83b62fD3AC4436";
 
 addresses.mainnet.OethARM = "0x6bac785889A4127dB0e0CeFEE88E0a9F1Aaf3cC7";
 addresses.mainnet.lidoARM = "0x85B78AcA6Deae198fBF201c82DAF6Ca21942acc6";

@@ -7,7 +7,18 @@ import { setPricesForBases } from "../../utils/priceActionUtils";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
-const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
+type USDCBase = "PYUSD" | "USDG" | "OPENUSD";
+
+// Buy-side bounds must stay below each base asset's cross price. Paxos
+// settles 1:1 so its cross price is 0.99997, while Bridge charges a 0.1%
+// settlement fee on Open USD so its cross price is 0.999.
+const BUY_PRICE_BOUNDS: Record<USDCBase, { max: number; min: number }> = {
+  PYUSD: { max: 0.99995, min: 0.998 },
+  USDG: { max: 0.99995, min: 0.998 },
+  OPENUSD: { max: 0.9989, min: 0.997 },
+};
+
+const registerSetPricesUSDCAction = (base: USDCBase) =>
   action({
     name: `setPricesUSDC${base}`,
     description: `Set ${base} prices for USDC ARM`,
@@ -43,13 +54,13 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
         .addOptionalParam(
           "maxBuyPrice",
           "Upper bound for buy-side price (USDC per base asset).",
-          0.99995,
+          BUY_PRICE_BOUNDS[base].max,
           types.float,
         )
         .addOptionalParam(
           "minBuyPrice",
           "Lower bound for buy-side price (USDC per base asset).",
-          0.998,
+          BUY_PRICE_BOUNDS[base].min,
           types.float,
         )
         .addOptionalParam(
@@ -153,3 +164,4 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
 
 registerSetPricesUSDCAction("PYUSD");
 registerSetPricesUSDCAction("USDG");
+registerSetPricesUSDCAction("OPENUSD");

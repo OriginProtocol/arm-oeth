@@ -5,6 +5,7 @@ import {AbstractSmokeTest} from "./AbstractSmokeTest.sol";
 
 import {IERC20} from "contracts/Interfaces.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
+import {AbstractOffchainIssuerAssetAdapter} from "contracts/adapters/AbstractOffchainIssuerAssetAdapter.sol";
 import {BridgeAssetAdapter} from "contracts/adapters/BridgeAssetAdapter.sol";
 import {PaxosAssetAdapter} from "contracts/adapters/PaxosAssetAdapter.sol";
 import {Proxy} from "contracts/Proxy.sol";
@@ -13,8 +14,9 @@ import {Mainnet} from "contracts/utils/Addresses.sol";
 /// @notice Fork tests for the issuer adapters against the live USDC ARM:
 ///         1. A later upgrade of the live PYUSD/USDG proxies to the refactored `PaxosAssetAdapter` keeps their
 ///            storage, the Paxos-named functions Talos calls, and 1:1 redemption.
-///         2. Open USD can be added as a base asset with a `BridgeAssetAdapter` and redeemed through a Bridge
-///            liquidation address, with Bridge settlement simulated by dealing USDC, less the fee, to the adapter.
+///         2. Open USD, added as a base asset with a `BridgeAssetAdapter` by `047_DeployOpenUSDAdapterScript`, can be
+///            swapped and redeemed through a Bridge liquidation address, with Bridge settlement simulated by dealing
+///            USDC, less the fee, to the adapter.
 contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
     /// @dev 10 = 0.1% Bridge settlement fee.
     uint256 internal constant BRIDGE_FEE = 10;
@@ -27,6 +29,7 @@ contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
     IERC20 internal usdc = IERC20(Mainnet.USDC);
     IERC20 internal openUsd = IERC20(Mainnet.OPEN_USD);
     MultiAssetARM internal usdcARM;
+    BridgeAssetAdapter internal openUsdAdapter;
     address internal operator;
     address internal liquidationAddress = makeAddr("bridgeLiquidationAddress");
 
@@ -34,10 +37,12 @@ contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
         super.setUp();
         usdcARM = MultiAssetARM(payable(resolver.resolve("USDC_ARM")));
         operator = usdcARM.operator();
+        openUsdAdapter = BridgeAssetAdapter(resolver.resolve("USDC_ARM_OPEN_USD_ADAPTER"));
 
         vm.label(address(usdc), "USDC");
         vm.label(address(openUsd), "OPEN_USD");
         vm.label(address(usdcARM), "USDC_ARM");
+        vm.label(address(openUsdAdapter), "OPEN_USD_ADAPTER");
         vm.label(liquidationAddress, "Bridge liquidation address");
     }
 
@@ -86,11 +91,11 @@ contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
         vm.prank(operator);
         usdcARM.requestBaseAssetRedeem(address(pyusd), AMOUNT);
         // Submit only this test's shares through the legacy Talos entry point; live pending shares stay pending.
-        // The log keeps the previously deployed `PaxosRedeemSubmitted` topic.
+        // After the upgrade the legacy entry point emits the generic `RedeemSubmitted` event.
         address paxosRecipient = adapter.paxosRecipient();
         address adapterOperator = adapter.operator();
         vm.expectEmit(true, true, false, true, address(adapter));
-        emit PaxosAssetAdapter.PaxosRedeemSubmitted(bytes32("PYUSD-test"), AMOUNT, paxosRecipient);
+        emit AbstractOffchainIssuerAssetAdapter.RedeemSubmitted(bytes32("PYUSD-test"), AMOUNT, paxosRecipient);
         vm.prank(adapterOperator);
         adapter.submitPaxosRedeem(AMOUNT, bytes32("PYUSD-test"));
         _settle(address(adapter), AMOUNT);
@@ -115,8 +120,48 @@ contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
         assertFalse(abi.decode(data, (bool)), "ARM not blocked");
     }
 
+    function test_OpenUSD_DeployedConfig() external view {
+        BridgeAssetAdapter adapter = openUsdAdapter;
+        assertEq(adapter.owner(), Mainnet.MULTISIG_2_OF_8, "adapter owner");
+        assertEq(adapter.operator(), Mainnet.ARM_TALOS_RELAYER, "adapter operator");
+        assertEq(adapter.arm(), address(usdcARM), "arm");
+        assertEq(address(adapter.baseAsset()), Mainnet.OPEN_USD, "baseAsset");
+        assertEq(adapter.asset(), Mainnet.USDC, "liquidity asset");
+        assertEq(adapter.recipient(), Mainnet.BRIDGE_LIQUIDATION_ADDRESS, "recipient");
+        assertEq(adapter.settlementFee(), BRIDGE_FEE, "settlementFee");
+        assertEq(adapter.minSubmitShares(), BRIDGE_MIN, "minSubmitShares");
+
+        (uint128 buyPrice, uint128 sellPrice,,, uint128 crossPrice,, bool pegged, uint8 decimals, address armAdapter) =
+            usdcARM.baseAssetConfigs(Mainnet.OPEN_USD);
+        assertEq(armAdapter, address(adapter), "ARM adapter");
+        assertEq(crossPrice, OPEN_USD_CROSS_PRICE, "crossPrice");
+        assertLt(buyPrice, crossPrice, "buy below cross");
+        assertGe(sellPrice, crossPrice, "sell at/above cross");
+        assertTrue(pegged, "pegged");
+        assertEq(decimals, 6, "decimals");
+    }
+
+    function test_OpenUSD_SwapIntoARM() external {
+        uint256 swapAmount = 1_000e6;
+        vm.prank(operator);
+        usdcARM.setPrices(Mainnet.OPEN_USD, 0.998e36, 1e36, 100_000e6, 0);
+
+        address trader = makeAddr("trader");
+        deal(address(openUsd), trader, swapAmount);
+        deal(address(usdc), address(usdcARM), usdc.balanceOf(address(usdcARM)) + swapAmount);
+        uint256 armOpenUsdBefore = openUsd.balanceOf(address(usdcARM));
+
+        vm.startPrank(trader);
+        openUsd.approve(address(usdcARM), swapAmount);
+        usdcARM.swapExactTokensForTokens(openUsd, usdc, swapAmount, 0, trader);
+        vm.stopPrank();
+
+        assertEq(openUsd.balanceOf(address(usdcARM)), armOpenUsdBefore + swapAmount, "ARM Open USD");
+        assertEq(usdc.balanceOf(trader), swapAmount * 998 / 1000, "trader USDC at buy price");
+    }
+
     function test_OpenUSD_FullRedeemFlow_WithSettlementFee() external {
-        BridgeAssetAdapter adapter = _addOpenUsd();
+        BridgeAssetAdapter adapter = _openUsdAdapter();
         deal(address(openUsd), address(usdcARM), AMOUNT);
 
         uint256 totalAssetsBefore = usdcARM.totalAssets();
@@ -151,7 +196,7 @@ contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
     }
 
     function test_OpenUSD_ReturnedDeposit_IsRequeued() external {
-        BridgeAssetAdapter adapter = _addOpenUsd();
+        BridgeAssetAdapter adapter = _openUsdAdapter();
         deal(address(openUsd), address(usdcARM), AMOUNT);
 
         vm.startPrank(operator);
@@ -179,25 +224,12 @@ contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
         proxy.upgradeTo(address(impl));
     }
 
-    /// @dev Deploys an Open USD adapter pointing at a mocked Bridge liquidation address and adds Open USD to the ARM.
-    function _addOpenUsd() internal returns (BridgeAssetAdapter adapter) {
-        address owner = usdcARM.owner();
-        Proxy proxy = new Proxy();
-        BridgeAssetAdapter impl = new BridgeAssetAdapter(address(usdcARM), Mainnet.OPEN_USD, Mainnet.USDC);
-        proxy.initialize(
-            address(impl),
-            owner,
-            abi.encodeWithSelector(BridgeAssetAdapter.initialize.selector, operator, liquidationAddress)
-        );
-        adapter = BridgeAssetAdapter(address(proxy));
-        vm.label(address(adapter), "OPEN_USD_ADAPTER");
-
-        vm.startPrank(owner);
-        adapter.setSettlementFee(BRIDGE_FEE);
-        adapter.setMinSubmitShares(BRIDGE_MIN);
-        // Cross price at 1 - fee, with the buy price below it.
-        usdcARM.addBaseAsset(Mainnet.OPEN_USD, address(adapter), 0.998e36, 1e36, 0, 0, OPEN_USD_CROSS_PRICE, true);
-        vm.stopPrank();
+    /// @dev Returns the deployed Open USD adapter with the placeholder recipient replaced by a mocked Bridge
+    ///      liquidation address, as the multisig will do once Bridge creates it.
+    function _openUsdAdapter() internal returns (BridgeAssetAdapter adapter) {
+        adapter = openUsdAdapter;
+        vm.prank(adapter.owner());
+        adapter.setRecipient(liquidationAddress);
     }
 
     /// @dev Simulates off-chain settlement by adding `amount` USDC to the adapter balance.

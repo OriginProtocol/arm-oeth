@@ -32,10 +32,10 @@ contract Unit_PaxosAssetAdapter_Test is Test {
 
     uint256 internal constant ARM_PYUSD_BALANCE = 5_000e6;
 
-    event PaxosRecipientUpdated(address indexed paxosRecipient);
-    event PaxosRedeemRequested(uint256 shares, uint256 assetsExpected);
-    event PaxosRedeemSubmitted(bytes32 indexed paxosRedemptionId, uint256 shares, address indexed paxosRecipient);
-    event PaxosRedeemClaimed(uint256 shares, uint256 assetsExpected, uint256 assetsReceived);
+    event RecipientUpdated(address indexed recipient);
+    event RedeemRequested(uint256 shares, uint256 assetsExpected);
+    event RedeemSubmitted(bytes32 indexed redemptionId, uint256 shares, address indexed recipient);
+    event RedeemClaimed(uint256 shares, uint256 assetsExpected, uint256 assetsReceived);
     event ExcessLiquidityRecovered(address indexed to, uint256 amount);
 
     function setUp() public {
@@ -97,7 +97,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         Proxy proxy = new Proxy();
 
         vm.expectEmit(true, false, false, true);
-        emit PaxosRecipientUpdated(paxosRecipient);
+        emit RecipientUpdated(paxosRecipient);
         proxy.initialize(
             address(impl),
             governor,
@@ -207,7 +207,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         address newRecipient = makeAddr("newRecipient");
 
         vm.expectEmit(true, false, false, true, address(adapter));
-        emit PaxosRecipientUpdated(newRecipient);
+        emit RecipientUpdated(newRecipient);
         vm.prank(governor);
         adapter.setPaxosRecipient(newRecipient);
 
@@ -239,7 +239,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         uint256 shares = 500e6;
 
         vm.expectEmit(false, false, false, true, address(adapter));
-        emit PaxosRedeemRequested(shares, shares);
+        emit RedeemRequested(shares, shares);
         vm.prank(arm);
         (uint256 sharesRequested, uint256 assetsExpected) = adapter.requestRedeem(shares);
 
@@ -277,7 +277,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         adapter.requestRedeem(shares);
 
         vm.expectEmit(true, true, false, true, address(adapter));
-        emit PaxosRedeemSubmitted(redemptionId, shares, paxosRecipient);
+        emit RedeemSubmitted(redemptionId, shares, paxosRecipient);
         vm.prank(operator);
         adapter.submitPaxosRedeem(shares, redemptionId);
 
@@ -353,7 +353,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         usdc.mint(address(adapter), shares);
 
         vm.expectEmit(false, false, false, true, address(adapter));
-        emit PaxosRedeemClaimed(shares, shares, shares);
+        emit RedeemClaimed(shares, shares, shares);
         vm.prank(arm);
         (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived) = adapter.redeem(shares);
 

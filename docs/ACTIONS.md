@@ -96,14 +96,15 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 ## USDC ARM — mainnet
 
-| Action                    | Cron          | Description                                                          |
-| ------------------------- | ------------- | -------------------------------------------------------------------- |
-| `autoRequestUSDCWithdraw` | `14 * * * *`  | Request and submit Paxos redemptions of PYUSD/USDG from the USDC ARM |
-| `autoClaimUSDCWithdraw`   | `44 * * * *`  | Claim USDC settled by Paxos redemptions for the USDC ARM             |
-| `collectUSDCFees`         | `50 23 * * *` | Collect fees from USDC ARM                                           |
-| `allocateUSDC`            | `26 * * * *`  | Allocate liquidity for USDC ARM                                      |
-| `setPricesUSDCPYUSD`      | `6 * * * *`   | Set PYUSD prices for USDC ARM                                        |
-| `setPricesUSDCUSDG`       | `6 * * * *`   | Set USDG prices for USDC ARM                                         |
+| Action                    | Cron          | Description                                                                          |
+| ------------------------- | ------------- | ------------------------------------------------------------------------------------ |
+| `autoRequestUSDCWithdraw` | `14 * * * *`  | Request and submit Paxos/Bridge redemptions of PYUSD/USDG/Open USD from the USDC ARM |
+| `autoClaimUSDCWithdraw`   | `44 * * * *`  | Claim USDC settled by Paxos and Bridge redemptions for the USDC ARM                  |
+| `collectUSDCFees`         | `50 23 * * *` | Collect fees from USDC ARM                                                           |
+| `allocateUSDC`            | `26 * * * *`  | Allocate liquidity for USDC ARM                                                      |
+| `setPricesUSDCPYUSD`      | `6 * * * *`   | Set PYUSD prices for USDC ARM                                                        |
+| `setPricesUSDCUSDG`       | `6 * * * *`   | Set USDG prices for USDC ARM                                                         |
+| `setPricesUSDCOPENUSD`    | `6 * * * *`   | Set Open USD prices for USDC ARM                                                     |
 
 ## WETH ARM — mainnet
 

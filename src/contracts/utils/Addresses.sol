@@ -60,6 +60,11 @@ library Mainnet {
     // Placeholder Paxos deposit address the Stables ARM adapters redeem to.
     // TODO: replace with the real Paxos deposit address once Paxos provides it.
     address public constant PAXOS_RECIPIENT = 0x000000000000000000000000000000000000dEaD;
+
+    // Bridge
+    // Placeholder Bridge liquidation address the Open USD adapter redeems to.
+    // TODO: replace with the real liquidation address once it is created via the Bridge API.
+    address public constant BRIDGE_LIQUIDATION_ADDRESS = 0x000000000000000000000000000000000000dEaD;
 }
 
 library Holesky {

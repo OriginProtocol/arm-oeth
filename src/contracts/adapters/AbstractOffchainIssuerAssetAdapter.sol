@@ -225,7 +225,7 @@ abstract contract AbstractOffchainIssuerAssetAdapter is Initializable, IAssetAda
         sharesRequested = shares;
         assetsExpected = shares;
 
-        _emitRedeemRequested(sharesRequested, assetsExpected);
+        emit RedeemRequested(sharesRequested, assetsExpected);
     }
 
     /// @notice Claims liquidity assets the issuer settled to this adapter and sends them to the ARM.
@@ -257,7 +257,7 @@ abstract contract AbstractOffchainIssuerAssetAdapter is Initializable, IAssetAda
         sharesClaimed = shares;
         assetsExpected = shares;
 
-        _emitRedeemClaimed(sharesClaimed, assetsExpected, assetsReceived);
+        emit RedeemClaimed(sharesClaimed, assetsExpected, assetsReceived);
     }
 
     ////////////////////////////////////////////////////
@@ -277,7 +277,7 @@ abstract contract AbstractOffchainIssuerAssetAdapter is Initializable, IAssetAda
         settlingShares += shares;
         baseAsset.transfer(recipientMem, shares);
 
-        _emitRedeemSubmitted(redemptionId, shares, recipientMem);
+        emit RedeemSubmitted(redemptionId, shares, recipientMem);
     }
 
     /// @dev Liquidity assets the issuer settles for `shares` after the settlement fee, rounded down.
@@ -289,27 +289,6 @@ abstract contract AbstractOffchainIssuerAssetAdapter is Initializable, IAssetAda
         if (_recipient == address(0)) revert InvalidRecipient();
         recipient = _recipient;
 
-        _emitRecipientUpdated(_recipient);
-    }
-
-    ////////////////////////////////////////////////////
-    ///                 Event hooks
-    ////////////////////////////////////////////////////
-    // Subclasses can override these to keep the event topics of an already deployed implementation.
-
-    function _emitRecipientUpdated(address _recipient) internal virtual {
         emit RecipientUpdated(_recipient);
-    }
-
-    function _emitRedeemRequested(uint256 shares, uint256 assetsExpected) internal virtual {
-        emit RedeemRequested(shares, assetsExpected);
-    }
-
-    function _emitRedeemSubmitted(bytes32 redemptionId, uint256 shares, address _recipient) internal virtual {
-        emit RedeemSubmitted(redemptionId, shares, _recipient);
-    }
-
-    function _emitRedeemClaimed(uint256 shares, uint256 assetsExpected, uint256 assetsReceived) internal virtual {
-        emit RedeemClaimed(shares, assetsExpected, assetsReceived);
     }
 }
