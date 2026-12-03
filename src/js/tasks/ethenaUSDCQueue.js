@@ -54,6 +54,7 @@ const context = async (options) => {
     api: createEthenaClient(),
     confirm: logTxDetails,
     log,
+    logError: options.logError ?? console.error,
   };
 };
 
@@ -176,19 +177,29 @@ const settleRequest = async (ctx, id) => {
   ctx.log(`Ethena request ${id} submitted: ${JSON.stringify(response)}`);
 };
 
-const settleEthenaUSDCWithdrawals = async (options) => {
-  const ctx = await context(options);
-  const maxRequests = positiveInteger(
-    options.maxRequests ?? 20,
-    "maxRequests",
-    1000,
-  );
+const settlePendingRequests = async (ctx, { maxRequests } = {}) => {
+  const limit = positiveInteger(maxRequests ?? 20, "maxRequests", 1000);
   const start = await ctx.adapter.nextPendingIndex();
   const total = await ctx.adapter.totalRequests();
-  const end =
-    total < start + BigInt(maxRequests) ? total : start + BigInt(maxRequests);
-  for (let id = start; id < end; id++) await settleRequest(ctx, id);
+  const failures = [];
+  for (let id = start; id < total && id < start + BigInt(limit); id++) {
+    try {
+      await settleRequest(ctx, id);
+    } catch (error) {
+      const message = `Ethena ${ctx.baseSymbol} request ${id}: ${error?.message ?? String(error)}`;
+      ctx.logError(message);
+      failures.push(new Error(message, { cause: error }));
+    }
+  }
+  if (failures.length > 0)
+    throw new AggregateError(
+      failures,
+      `Ethena ${ctx.baseSymbol} settlement failed for ${failures.length} request(s)`,
+    );
 };
+
+const settleEthenaUSDCWithdrawals = async (options) =>
+  settlePendingRequests(await context(options), options);
 
 const claimReadyRequests = async (
   ctx,
@@ -231,6 +242,7 @@ module.exports = {
   settleEthenaUSDCWithdrawals,
   claimEthenaUSDCWithdrawals,
   settleRequest,
+  settlePendingRequests,
   claimReadyRequests,
   requestForContext,
 };
