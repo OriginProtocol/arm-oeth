@@ -214,6 +214,7 @@ const registerSetPricesUSDCAction = (
               ...options,
               buyAmount: overrides.buyAmount,
               amount: overrides.amount,
+              liquidityQuoteAmount: overrides.liquidityQuoteAmount,
               maxBuyPrice: overrides.maxBuyPrice,
             });
           }

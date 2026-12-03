@@ -46,7 +46,7 @@ const tokenDecimals = async (address, runner, blockTag) =>
  * @param {function} [params.tokenDecimalsFn] token-decimal reader
  * @param {function} [params.resolveArmBaseFn] test hook
  * @param {function} [params.adapterContractFn] test hook
- * @returns {Promise<{buyAmount: bigint, amount: string, maxBuyPrice: string,
+ * @returns {Promise<{buyAmount: bigint, amount: string, liquidityQuoteAmount: string, maxBuyPrice: string,
  *   utilisationBps: number, ladderBps100: number, tranche: bigint,
  *   liquidityAssets: bigint, totalAssets: bigint,
  *   outstandingWithdrawals: bigint}>}
@@ -162,6 +162,7 @@ const resolveARMTranche = async ({
   return {
     buyAmount: tranche,
     amount: formatUnits(quoteShares, baseDecimals),
+    liquidityQuoteAmount: formatUnits(quoteAssets, liquidityDecimals),
     maxBuyPrice: formatUnits(maxPrice, 36),
     utilisationBps,
     ladderBps100,

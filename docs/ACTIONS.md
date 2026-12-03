@@ -63,9 +63,11 @@ pnpm hardhat setPricesUSDCSUSDE --network mainnet --tranche true --tranche-pct 2
 ```
 
 USDC tranche sizes, rounding steps, minimums, and buy limits are in USDC units
-(6 decimals). DEX quote sizes are converted through the adapter into base-token
-units (6 decimals for PYUSD/USDG; 18 for USDe/sUSDe), with a minimum quote value
-of 1,000 USDC even when less liquidity is available. A low-liquidity tranche
+(6 decimals). DEX buy quotes use that USDC amount directly; sell quotes use its
+adapter conversion into base-token units (6 decimals for PYUSD/USDG; 18 for
+USDe/sUSDe). Each direction retains its token's full atomic precision, so a
+fractional sUSDe amount is never parsed as 6-decimal USDC. The minimum quote
+value is 1,000 USDC even when less liquidity is available. A low-liquidity tranche
 still limits buys to the available liquidity. sUSDe DEX prices are normalized
 by its adapter exchange rate: an ARM price of `1` means its USDC NAV, rather
 than 1 USDC per raw sUSDe share. The other three bases use pegged prices.
