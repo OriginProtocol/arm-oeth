@@ -142,10 +142,23 @@ whitelist the new test adapters and assign a test relayer, and tests USDe,
 zero-day sUSDe, and native-cooldown sUSDe settlement. It does not call the live
 API or submit live orders.
 
+The USDC Ethena smoke suite runs the full deployment manager on a mainnet fork
+and resolves the adapter proxies produced by script 045. It can run before
+mainnet deployment. It checks proxy implementations, ownership/operator,
+immutables, allowances, base registration and initial zero swap limits; swaps
+in both directions after local activation; and full USDe, zero-day sUSDe, and
+one-day native-cooldown sUSDe redemption into USDC, including RFQ fee losses and
+queue cleanup. Ethena whitelisting and relayer permissions are impersonated only
+inside the local settlement tests. No live deployments or orders are submitted.
+The existing Paxos smoke suite continues to cover PYUSD/USDG.
+
 ```sh
 forge test --match-contract Unit_EthenaUSDCAssetAdapter_Test
 forge test --match-contract Fork_EthenaUSDCAssetAdapter_Test
+FORK_BLOCK_NUMBER_MAINNET=26531928 forge test --match-contract Fork_USDCEthenaARM_Smoke_Test
 ```
+
+Omit `FORK_BLOCK_NUMBER_MAINNET` to rehearse against the latest mainnet state.
 
 Protocol references: [Ethena mint/redeem API](https://docs.ethena.fi/api-documentation/overview),
 [production mint/redeem ABI](https://gist.github.com/mcevoyinit/0660818e968a6a46603e06fa80b20d40),
