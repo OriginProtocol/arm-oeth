@@ -4,6 +4,7 @@ pragma solidity ^0.8.36;
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {SafeERC20, IERC20 as OZERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IAssetAdapter, IERC20, IEthenaMinting} from "../Interfaces.sol";
 import {OwnableOperable} from "../OwnableOperable.sol";
 
@@ -205,6 +206,14 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
     function _netUSDC(uint256 usdeAmount, uint256 feeBps) internal pure returns (uint256) {
         return usdeAmount * (10_000 - feeBps) / (10_000 * USDE_SCALE);
+    }
+
+    /// @dev Ethena truncates RFQ amounts to nine significant digits, e.g. 1,000.123459 to 1,000.12345 USDe.
+    function _roundRFQAmount(uint256 amount) internal pure returns (uint256) {
+        uint256 magnitude = Math.log10(amount);
+        if (magnitude < 9) return amount;
+        uint256 unit = 10 ** (magnitude - 8);
+        return amount / unit * unit;
     }
 
     function _queue(uint256 shares, uint256 usdeAmount, address unstaker)

@@ -194,16 +194,18 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         deal(address(base), address(arm), 1_000e18);
 
         uint256 id = adapter.totalRequests();
-        uint256 grossAssets = _toUSDC(base, 1_000e18);
-        uint256 expected =
-            grossAssets * (10_000 - adapter.expectedRedeemFeeBps()) / 10_000 - adapter.expectedRedeemGasUSDC();
+        uint256 removedAssets = _toUSDC(base, 1_000e18);
         uint256 beforeAssets = arm.totalAssets();
         vm.prank(Mainnet.ARM_TALOS_RELAYER);
         (uint256 requested, uint256 assetsExpected) = arm.requestBaseAssetRedeem(address(base), 1_000e18);
+        (,, uint256 amount,,,,) = adapter.requests(id);
+        uint256 expected =
+            amount * (10_000 - adapter.expectedRedeemFeeBps()) / (10_000 * 1e12) - adapter.expectedRedeemGasUSDC();
+        if (!nativeCooldown) removedAssets = amount / 1e12;
         assertEq(requested, 1_000e18, "requested shares");
         assertEq(assetsExpected, expected, "expected USDC");
         assertApproxEqAbs(
-            arm.totalAssets(), beforeAssets - (grossAssets - expected), 1, "request recognizes estimated costs"
+            arm.totalAssets(), beforeAssets - (removedAssets - expected), 1, "request recognizes estimated costs"
         );
         assertEq(_pending(base), expected, "pending assets after request");
         assertEq(base.balanceOf(address(arm)), 0, "base removed from ARM");
@@ -214,7 +216,6 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
             SUSDeAssetAdapter(address(adapter)).claimUnstake(id);
         }
 
-        (,, uint256 amount,,,,) = adapter.requests(id);
         assertEq(usde.balanceOf(address(adapter)), amount, "USDe ready for settlement");
         IEthenaMinting.Order memory order = IEthenaMinting.Order(
             "RFQ-smoke-only",
@@ -246,8 +247,9 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         uint256 beforeAssets = arm.totalAssets();
         uint256 beforeUSDC = usdc.balanceOf(address(arm));
         vm.prank(Mainnet.ARM_TALOS_RELAYER);
-        (uint256 claimed, uint256 originalExpected, uint256 received) = arm.claimBaseAssetRedeem(address(base), 100e18);
-        assertEq(claimed, 100e18, "claimed shares");
+        (uint256 claimed, uint256 originalExpected, uint256 received) =
+            arm.claimBaseAssetRedeem(address(base), 1_000e18);
+        assertEq(claimed, 1_000e18, "claimed shares");
         assertEq(originalExpected, expected, "frozen expected USDC");
         assertEq(received, order.collateral_amount, "quoted USDC received");
         assertEq(usdc.balanceOf(address(arm)), beforeUSDC + received, "USDC returned to ARM");
