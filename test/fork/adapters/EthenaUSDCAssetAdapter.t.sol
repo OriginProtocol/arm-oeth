@@ -23,6 +23,12 @@ interface IEthenaAdmin {
 /// @notice Executes against real mainnet USDe, sUSDe and EthenaMinting code. Whitelisting and
 ///         privileged relayer execution are impersonated locally; no API calls or live orders are sent.
 contract Fork_EthenaUSDCAssetAdapter_Test is Test {
+    struct ARMFlow {
+        MultiAssetARM arm;
+        AbstractEthenaUSDCAssetAdapter adapter;
+        address base;
+    }
+
     IEthenaMinting internal minting;
     USDeAssetAdapter internal usdeAdapter;
     SUSDeAssetAdapter internal susdeAdapter;
@@ -81,17 +87,24 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     }
 
     function test_DeploymentScript_RegistersAssetsWithZeroLimits() public {
-        Resolver resolver = Resolver(address(uint160(uint256(keccak256("Resolver")))));
+        (MultiAssetARM arm, Resolver resolver, $045_DeployUSDCEthenaAdaptersScript deployment) = _deployARMAdapters();
+        deployment.runFork(); // Registration remains idempotent on replay.
+        _checkRegistration(arm, Mainnet.USDE, resolver.resolve("USDC_ARM_USDE_ADAPTER"), true);
+        _checkRegistration(arm, Mainnet.SUSDE, resolver.resolve("USDC_ARM_SUSDE_ADAPTER"), false);
+    }
+
+    function _deployARMAdapters()
+        internal
+        returns (MultiAssetARM arm, Resolver resolver, $045_DeployUSDCEthenaAdaptersScript deployment)
+    {
+        resolver = Resolver(address(uint160(uint256(keccak256("Resolver")))));
         vm.etch(address(resolver), address(new Resolver()).code);
         resolver.setState(State.FORK_TEST);
         address armAddress = 0x9E3A7026E5767F2d7Ff5e83b0ed011005f45a170;
         resolver.addContract("USDC_ARM", armAddress);
-        $045_DeployUSDCEthenaAdaptersScript deployment = new $045_DeployUSDCEthenaAdaptersScript();
+        deployment = new $045_DeployUSDCEthenaAdaptersScript();
         deployment.run();
-        deployment.runFork(); // Registration remains idempotent on replay.
-        MultiAssetARM arm = MultiAssetARM(payable(armAddress));
-        _checkRegistration(arm, Mainnet.USDE, resolver.resolve("USDC_ARM_USDE_ADAPTER"), true);
-        _checkRegistration(arm, Mainnet.SUSDE, resolver.resolve("USDC_ARM_SUSDE_ADAPTER"), false);
+        arm = MultiAssetARM(payable(armAddress));
     }
 
     function _checkRegistration(MultiAssetARM arm, address base, address adapter, bool expectedPegged) internal view {
@@ -133,5 +146,251 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         vm.warp(block.timestamp + 1 days);
         susdeAdapter.claimUnstake(0);
         _settle(susdeAdapter, 100e18, IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)));
+    }
+
+    function test_USDe_FullARMFlow_RealizesRFQFee() public {
+        _testFullARMFlow(0);
+    }
+
+    function test_SUSDe_ZeroDay_FullARMFlow_RealizesRFQFee() public {
+        _testFullARMFlow(1);
+    }
+
+    function test_SUSDe_NativeCooldown_FullARMFlow_RealizesRFQFee() public {
+        _testFullARMFlow(2);
+    }
+
+    function _testFullARMFlow(uint256 mode) internal {
+        ARMFlow memory flow = _prepareARMFlow(mode, 1);
+        uint256 beforeAssets = flow.arm.totalAssets();
+        uint256 beforeCash = IERC20(Mainnet.USDC).balanceOf(address(flow.arm));
+        IEthenaMinting.Order memory order = _authorize(flow, 0, 1);
+        _execute(order);
+        assertTrue(flow.adapter.orderExecuted(0));
+        // Settlement is held by the adapter until the ARM claims; its pending valuation is unchanged.
+        assertEq(flow.arm.totalAssets(), beforeAssets);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.arm)), beforeCash);
+        _claimAndCheck(flow, 100e18, order.usde_amount / 1e12, order.collateral_amount);
+        assertEq(flow.arm.totalAssets(), beforeAssets - (order.usde_amount / 1e12 - order.collateral_amount));
+        assertEq(_pending(flow), 0);
+        assertEq(flow.adapter.nextPendingIndex(), 1);
+        _assertRequestCleared(flow.adapter, 0);
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(flow.adapter)), 0);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), 0);
+        assertFalse(flow.adapter.approvedOrders(minting.hashOrder(order)));
+    }
+
+    function test_USDe_OutOfOrderSettlement_FIFOAndBatchClaims() public {
+        _testFIFO(0);
+    }
+
+    function test_SUSDe_ZeroDay_OutOfOrderSettlement_FIFOAndBatchClaims() public {
+        _testFIFO(1);
+    }
+
+    function test_SUSDe_NativeCooldown_OutOfOrderSettlement_FIFOAndBatchClaims() public {
+        _testFIFO(2);
+    }
+
+    function _testFIFO(uint256 mode) internal {
+        ARMFlow memory flow = _prepareARMFlow(mode, 3);
+        IEthenaMinting.Order memory first = _authorize(flow, 0, 1);
+        IEthenaMinting.Order memory second = _authorize(flow, 1, 2);
+        IEthenaMinting.Order memory third = _authorize(flow, 2, 3);
+        _execute(second);
+        _execute(third);
+        uint256 pending = _pending(flow);
+        uint256 beforeAssets = flow.arm.totalAssets();
+        uint256 beforeCash = IERC20(Mainnet.USDC).balanceOf(address(flow.arm));
+        uint256 heldUSDC = uint256(second.collateral_amount) + third.collateral_amount;
+        vm.prank(flow.arm.owner());
+        vm.expectRevert("Adapter: order not executed");
+        flow.arm.claimBaseAssetRedeem(flow.base, 100e18);
+        assertEq(flow.adapter.nextPendingIndex(), 0);
+        assertEq(_pending(flow), pending);
+        assertEq(flow.arm.totalAssets(), beforeAssets);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.arm)), beforeCash);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), heldUSDC);
+
+        _execute(first);
+        // A partial second request must roll back even after redeem() processes the first request.
+        vm.prank(flow.arm.owner());
+        vm.expectRevert("Adapter: invalid redeem amount");
+        flow.arm.claimBaseAssetRedeem(flow.base, 150e18);
+        assertEq(flow.adapter.nextPendingIndex(), 0);
+        assertEq(_pending(flow), pending);
+        assertTrue(flow.adapter.approvedOrders(minting.hashOrder(first)));
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), heldUSDC + first.collateral_amount);
+
+        _claimAndCheck(flow, 100e18, first.usde_amount / 1e12, first.collateral_amount);
+        assertEq(flow.adapter.nextPendingIndex(), 1);
+        assertEq(_pending(flow), pending - first.usde_amount / 1e12);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), heldUSDC);
+        _assertRequestCleared(flow.adapter, 0);
+        assertTrue(flow.adapter.approvedOrders(minting.hashOrder(second)));
+        assertTrue(flow.adapter.approvedOrders(minting.hashOrder(third)));
+
+        _claimAndCheck(flow, 200e18, uint256(second.usde_amount) / 1e12 + third.usde_amount / 1e12, heldUSDC);
+        assertEq(flow.adapter.nextPendingIndex(), 3);
+        assertEq(_pending(flow), 0);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), 0);
+        _assertRequestCleared(flow.adapter, 1);
+        _assertRequestCleared(flow.adapter, 2);
+        assertFalse(flow.adapter.approvedOrders(minting.hashOrder(second)));
+        assertFalse(flow.adapter.approvedOrders(minting.hashOrder(third)));
+        assertEq(flow.arm.totalAssets(), beforeAssets - (pending - uint256(first.collateral_amount) - heldUSDC));
+    }
+
+    function test_USDe_CancellationExpiryAndReplay() public {
+        _testCancellationExpiryAndReplay(0);
+    }
+
+    function test_SUSDe_ZeroDay_CancellationExpiryAndReplay() public {
+        _testCancellationExpiryAndReplay(1);
+    }
+
+    function test_SUSDe_NativeCooldown_CancellationExpiryAndReplay() public {
+        _testCancellationExpiryAndReplay(2);
+    }
+
+    function _testCancellationExpiryAndReplay(uint256 mode) internal {
+        ARMFlow memory flow = _prepareARMFlow(mode, 1);
+        IEthenaMinting.Order memory cancelled = _authorize(flow, 0, 1);
+        vm.prank(flow.adapter.operator());
+        flow.adapter.cancelOrder(0);
+        assertEq(flow.adapter.isValidSignature(minting.hashOrder(cancelled), ""), bytes4(0xffffffff));
+        vm.expectRevert(bytes4(keccak256("InvalidEIP1271Signature()")));
+        _execute(cancelled);
+        minting.verifyNonce(address(flow.adapter), cancelled.nonce);
+        assertFalse(flow.adapter.orderExecuted(0));
+
+        IEthenaMinting.Order memory expired = _authorize(flow, 0, 2);
+        vm.warp(uint256(expired.expiry) + 1);
+        vm.expectRevert(bytes4(keccak256("SignatureExpired()")));
+        _execute(expired);
+        minting.verifyNonce(address(flow.adapter), expired.nonce);
+        assertFalse(flow.adapter.orderExecuted(0));
+        assertTrue(flow.adapter.approvedOrders(minting.hashOrder(expired)));
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(flow.adapter)), expired.usde_amount);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), 0);
+        assertEq(_pending(flow), expired.usde_amount / 1e12);
+        assertEq(flow.adapter.nextPendingIndex(), 0);
+        vm.prank(flow.arm.owner());
+        vm.expectRevert("Adapter: order not executed");
+        flow.arm.claimBaseAssetRedeem(flow.base, 100e18);
+
+        vm.prank(flow.adapter.operator());
+        flow.adapter.cancelOrder(0);
+        IEthenaMinting.Order memory replacement = _authorize(flow, 0, 3);
+        _execute(replacement);
+        assertTrue(flow.adapter.orderExecuted(0));
+        vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
+        _execute(replacement);
+        vm.prank(flow.adapter.operator());
+        vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
+        flow.adapter.cancelOrder(0);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), replacement.collateral_amount);
+        _claimAndCheck(flow, 100e18, replacement.usde_amount / 1e12, replacement.collateral_amount);
+        assertEq(_pending(flow), 0);
+        _assertRequestCleared(flow.adapter, 0);
+        vm.prank(flow.arm.owner());
+        vm.expectRevert("Adapter: redeem exceeds claimable");
+        flow.arm.claimBaseAssetRedeem(flow.base, 100e18);
+    }
+
+    /// @dev Mode 0 uses USDe; modes 1 and 2 use zero-day and one-day native sUSDe withdrawals.
+    function _prepareARMFlow(uint256 mode, uint256 count) internal returns (ARMFlow memory flow) {
+        (MultiAssetARM arm, Resolver resolver,) = _deployARMAdapters();
+        flow.arm = arm;
+        flow.base = mode == 0 ? Mainnet.USDE : Mainnet.SUSDE;
+        flow.adapter = AbstractEthenaUSDCAssetAdapter(
+            resolver.resolve(mode == 0 ? "USDC_ARM_USDE_ADAPTER" : "USDC_ARM_SUSDE_ADAPTER")
+        );
+        vm.prank(IEthenaAdmin(address(minting)).owner());
+        IEthenaAdmin(address(minting)).addWhitelistedBenefactor(address(flow.adapter));
+        if (mode != 0) {
+            vm.prank(IEthenaAdmin(Mainnet.SUSDE).owner());
+            IEthenaAdmin(Mainnet.SUSDE).setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
+        }
+        deal(flow.base, address(arm), 100e18 * count);
+        uint256 beforeAssets = arm.totalAssets();
+        uint256 expectedPending;
+        for (uint256 i; i < count; ++i) {
+            uint256 expected = flow.adapter.convertToAssets(100e18);
+            vm.prank(arm.operator());
+            (uint256 sharesRequested, uint256 assetsExpected) = arm.requestBaseAssetRedeem(flow.base, 100e18);
+            assertEq(sharesRequested, 100e18);
+            assertEq(assetsExpected, expected);
+            expectedPending += expected;
+            assertEq(_pending(flow), expectedPending);
+            // Splitting sUSDe valuation into several requests can round by one USDC atomic unit per request.
+            assertApproxEqAbs(arm.totalAssets(), beforeAssets, count);
+        }
+        assertEq(IERC20(flow.base).balanceOf(address(arm)), 0);
+        if (mode == 2) {
+            vm.warp(block.timestamp + 1 days);
+            for (uint256 i; i < count; ++i) {
+                vm.prank(flow.adapter.operator());
+                SUSDeAssetAdapter(address(flow.adapter)).claimUnstake(i);
+            }
+        }
+    }
+
+    function _authorize(ARMFlow memory flow, uint256 id, uint128 nonce)
+        internal
+        returns (IEthenaMinting.Order memory order)
+    {
+        (,, uint256 amount,,,,) = flow.adapter.requests(id);
+        order = IEthenaMinting.Order(
+            string.concat("RFQ-fork-", vm.toString(nonce)),
+            IEthenaMinting.OrderType.REDEEM,
+            uint120(block.timestamp + 15 minutes),
+            nonce,
+            address(flow.adapter),
+            address(flow.adapter),
+            Mainnet.USDC,
+            uint128(amount * 9_995 / (10_000 * 1e12)), // 5 bps discount = 0.05%.
+            uint128(amount)
+        );
+        vm.prank(flow.adapter.operator());
+        flow.adapter.authorizeOrder(id, order);
+    }
+
+    function _execute(IEthenaMinting.Order memory order) internal {
+        minting.redeem(order, IEthenaMinting.Signature(IEthenaMinting.SignatureType.EIP1271, ""));
+    }
+
+    function _pending(ARMFlow memory flow) internal view returns (uint256 pending) {
+        (,,,,, pending,,,) = flow.arm.baseAssetConfigs(flow.base);
+    }
+
+    function _claimAndCheck(ARMFlow memory flow, uint256 shares, uint256 expected, uint256 received) internal {
+        uint256 beforeCash = IERC20(Mainnet.USDC).balanceOf(address(flow.arm));
+        vm.prank(flow.arm.operator());
+        (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived) =
+            flow.arm.claimBaseAssetRedeem(flow.base, shares);
+        assertEq(sharesClaimed, shares);
+        assertEq(assetsExpected, expected);
+        assertEq(assetsReceived, received);
+        assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.arm)), beforeCash + received);
+    }
+
+    function _assertRequestCleared(AbstractEthenaUSDCAssetAdapter adapter, uint256 id) internal view {
+        (
+            uint256 shares,
+            uint256 expected,
+            uint256 amount,
+            address unstaker,
+            bytes32 hash,
+            uint128 nonce,
+            uint128 quote
+        ) = adapter.requests(id);
+        assertEq(shares, 0);
+        assertEq(expected, 0);
+        assertEq(amount, 0);
+        assertEq(unstaker, address(0));
+        assertEq(hash, bytes32(0));
+        assertEq(nonce, 0);
+        assertEq(quote, 0);
     }
 }
