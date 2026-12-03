@@ -14,8 +14,19 @@ import {EthenaAssetAdapter} from "contracts/adapters/EthenaAssetAdapter.sol";
 import {Mainnet} from "src/contracts/utils/Addresses.sol";
 import {IERC20, IERC4626, IStakedUSDe} from "contracts/Interfaces.sol";
 
+interface IStakedUSDeCooldown {
+    function cooldownDuration() external view returns (uint24);
+}
+
 abstract contract Fork_Shared_Test is Base_Test_ {
     uint256 public constant MAX_UNSTAKERS = 42;
+
+    /// @dev The legacy Ethena adapter only supports cooldown-based withdrawals.
+    /// Skip those tests when sUSDe enables zero-day redemption, which disables cooldownShares().
+    modifier requiresEthenaCooldown() {
+        vm.skip(IStakedUSDeCooldown(address(susde)).cooldownDuration() == 0);
+        _;
+    }
 
     //////////////////////////////////////////////////////
     /// --- SETUP
