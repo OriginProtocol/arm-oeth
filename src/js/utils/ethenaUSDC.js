@@ -19,7 +19,7 @@ const ADAPTER_ABI = [
   "function setExpectedRedeemCosts(uint256 feeBps,uint256 gasUSDC)",
   "function orderExecuted(uint256) view returns (bool)",
   "function claimUnstake(uint256)",
-  "function cancelOrder(uint256)",
+  "function cancelOrder(uint256 requestId,bytes32 expectedOrderHash)",
   `function authorizeOrder(uint256 requestId,${ORDER} order)`,
   "event OrderAuthorized(uint256 indexed requestId,bytes32 indexed orderHash,uint128 nonce,uint128 usdcAmount)",
 ];

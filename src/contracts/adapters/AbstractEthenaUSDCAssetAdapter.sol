@@ -143,10 +143,13 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
     /// @notice Revoke an unexecuted order so an expired or rejected RFQ can be replaced.
     /// @dev Consumed orders cannot be cancelled. Cancelled nonces remain reserved to avoid reuse.
-    function cancelOrder(uint256 requestId) external onlyOperatorOrOwner {
+    /// @param requestId Withdrawal request whose RFQ should be revoked.
+    /// @param expectedOrderHash Exact authorization observed by the caller; replacements must not be revoked.
+    function cancelOrder(uint256 requestId, bytes32 expectedOrderHash) external onlyOperatorOrOwner {
         Request storage request = requests[requestId];
         bytes32 orderHash = request.orderHash;
         require(orderHash != bytes32(0), "Adapter: no order");
+        require(orderHash == expectedOrderHash, "Adapter: order changed");
         minting.verifyNonce(address(this), request.nonce);
         delete approvedOrders[orderHash];
         request.orderHash = bytes32(0);

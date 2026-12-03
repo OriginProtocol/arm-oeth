@@ -72,7 +72,9 @@ const fixture = () => {
       requests[Number(id)].unstaker = ZeroAddress;
       return tx("claimUnstake");
     },
-    cancelOrder: async (id) => {
+    cancelOrder: async (id, expectedOrderHash) => {
+      if (requests[Number(id)].orderHash !== expectedOrderHash)
+        throw new Error("Adapter: order changed");
       requests[Number(id)].orderHash = ZeroHash;
       return tx("cancelOrder");
     },
@@ -414,6 +416,39 @@ test("a concurrent replacement is not cancelled by a worker inspecting an older 
   };
   await settleRequest(ctx, 0n);
   assert.deepEqual(calls, []);
+});
+
+test("replacement after the last read makes stale cancellation revert without submitting another RFQ", async () => {
+  const { ctx, calls, requests, setStatus } = fixture();
+  await settleRequest(ctx, 0n);
+  const staleHash = requests[0].orderHash;
+  const replacement = await buildOrder({
+    ...ctx,
+    quote: { ...quote(), rfq_id: "RFQ-CONCURRENT" },
+    amount: requests[0].usdeAmount,
+    timestamp: 1000,
+  });
+  const replacementHash = hashOrder(replacement);
+  setStatus("rejected");
+  calls.length = 0;
+  const cancel = ctx.adapter.cancelOrder;
+  ctx.adapter.cancelOrder = async (id, expectedOrderHash) => {
+    assert.equal(
+      expectedOrderHash,
+      staleHash,
+      "worker must target the observed authorization",
+    );
+    // Another worker's transactions execute after the read but before this cancellation.
+    await cancel(id, staleHash);
+    await ctx.adapter.authorizeOrder(id, replacement);
+    return cancel(id, expectedOrderHash);
+  };
+  await assert.rejects(settleRequest(ctx, 0n), /Adapter: order changed/);
+  assert.equal(requests[0].orderHash, replacementHash);
+  assert.equal(
+    calls.some((call) => call.quote || call.submitted),
+    false,
+  );
 });
 
 test("FIFO claiming stops at the first unsettled request and sums whole shares at a pinned block", async () => {

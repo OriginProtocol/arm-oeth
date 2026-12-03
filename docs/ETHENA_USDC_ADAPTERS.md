@@ -68,9 +68,11 @@ to USDC atomic units. Requests worth less than one atomic unit are rejected.
 Small requests may need to be avoided operationally because fixed RFQ gas fees
 can exceed the configured discount limit.
 
-If an RFQ expires or is rejected, call `cancelOrder(requestId)` before authorizing
+If an RFQ expires or is rejected, call `cancelOrder(requestId, expectedOrderHash)` before authorizing
 its replacement with a fresh nonce and RFQ ID. Cancellation revokes the old
-EIP-1271 hash. An executed order cannot be cancelled, and unexpected failures
+EIP-1271 hash. The supplied hash must match the request's current authorization
+at transaction execution, so a delayed cancellation cannot revoke a replacement
+order. An executed order cannot be cancelled, and unexpected failures
 from the minting contract's nonce reader propagate instead of being treated as
 successful settlement. Donated USDC cannot make an unexecuted order claimable.
 

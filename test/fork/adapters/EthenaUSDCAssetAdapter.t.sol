@@ -256,8 +256,9 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     function _testCancellationExpiryAndReplay(uint256 mode) internal {
         ARMFlow memory flow = _prepareARMFlow(mode, 1);
         IEthenaMinting.Order memory cancelled = _authorize(flow, 0, 1);
+        bytes32 cancelledHash = minting.hashOrder(cancelled);
         vm.prank(flow.adapter.operator());
-        flow.adapter.cancelOrder(0);
+        flow.adapter.cancelOrder(0, cancelledHash);
         assertEq(flow.adapter.isValidSignature(minting.hashOrder(cancelled), ""), bytes4(0xffffffff));
         vm.expectRevert(bytes4(keccak256("InvalidEIP1271Signature()")));
         _execute(cancelled);
@@ -265,6 +266,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         assertFalse(flow.adapter.orderExecuted(0));
 
         IEthenaMinting.Order memory expired = _authorize(flow, 0, 2);
+        bytes32 expiredHash = minting.hashOrder(expired);
         vm.warp(uint256(expired.expiry) + 1);
         vm.expectRevert(bytes4(keccak256("SignatureExpired()")));
         _execute(expired);
@@ -280,15 +282,22 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         flow.arm.claimBaseAssetRedeem(flow.base, 100e18);
 
         vm.prank(flow.adapter.operator());
-        flow.adapter.cancelOrder(0);
+        flow.adapter.cancelOrder(0, expiredHash);
         IEthenaMinting.Order memory replacement = _authorize(flow, 0, 3);
+        bytes32 replacementHash = minting.hashOrder(replacement);
+        uint256 pending = _pending(flow);
+        vm.prank(flow.adapter.operator());
+        vm.expectRevert("Adapter: order changed");
+        flow.adapter.cancelOrder(0, expiredHash);
+        assertTrue(flow.adapter.approvedOrders(replacementHash));
+        assertEq(_pending(flow), pending);
         _execute(replacement);
         assertTrue(flow.adapter.orderExecuted(0));
         vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
         _execute(replacement);
         vm.prank(flow.adapter.operator());
         vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
-        flow.adapter.cancelOrder(0);
+        flow.adapter.cancelOrder(0, replacementHash);
         assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), replacement.collateral_amount);
         _claimAndCheck(flow, 100e18, replacement.usde_amount / 1e12, replacement.collateral_amount);
         assertEq(_pending(flow), 0);
