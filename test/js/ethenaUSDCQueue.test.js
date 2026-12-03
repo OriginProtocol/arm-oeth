@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { Interface, ZeroAddress, ZeroHash, keccak256 } = require("ethers");
 const { mainnet } = require("../../src/js/utils/addresses");
+const { runForBases } = require("../../src/js/utils/priceActionUtils");
 const {
   ADAPTER_ABI,
   buildOrder,
@@ -9,6 +10,7 @@ const {
   recoverOrder,
 } = require("../../src/js/utils/ethenaUSDC");
 const {
+  settlePendingRequests,
   settleRequest,
   claimReadyRequests,
   requestForContext,
@@ -309,6 +311,71 @@ test("ready USDe or zero-day sUSDe requests confirm authorization before API sub
       calls.findIndex((call) => call.submitted),
   );
   assert.equal(calls.find((call) => call.quote).quote, 100n * 10n ** 18n);
+});
+
+test("settlement continues across failed requests and bases, then reports failure", async () => {
+  const usde = fixture();
+  const susde = fixture();
+  usde.requests.push(request(), request());
+  const quoteForUSDe = usde.ctx.api.quote;
+  const quoteError = new Error("RFQ exceeds the fee cap");
+  usde.ctx.api.quote = async (...args) => {
+    usde.ctx.api.quote = quoteForUSDe;
+    throw quoteError;
+  };
+  const requestErrors = [];
+  const contexts = { USDE: usde.ctx, SUSDE: susde.ctx };
+
+  await assert.rejects(
+    runForBases({
+      bases: ["USDE", "SUSDE"],
+      options: { armName: "USDC", maxRequests: 2 },
+      actionName: "Settling Ethena withdrawals",
+      continueOnError: true,
+      fn: ({ base, maxRequests }) =>
+        settlePendingRequests(
+          {
+            ...contexts[base],
+            baseSymbol: base,
+            logError: (message) => requestErrors.push(message),
+          },
+          { maxRequests },
+        ),
+    }),
+    (error) => {
+      assert(error instanceof AggregateError);
+      assert.equal(error.errors.length, 1);
+      assert.equal(error.errors[0].cause.errors[0].cause, quoteError);
+      return true;
+    },
+  );
+
+  assert.deepEqual(requestErrors, [
+    "Ethena USDE request 0: RFQ exceeds the fee cap",
+  ]);
+  assert.equal(usde.requests[0].orderHash, ZeroHash);
+  assert.notEqual(usde.requests[1].orderHash, ZeroHash);
+  assert.equal(usde.requests[2].orderHash, ZeroHash);
+  assert.equal(usde.calls.filter((call) => call.submitted).length, 1);
+  assert.equal(susde.calls.filter((call) => call.submitted).length, 1);
+});
+
+test("the base runner stops at the first error unless continuation is enabled", async () => {
+  const visited = [];
+  const error = new Error("action failed");
+  await assert.rejects(
+    runForBases({
+      bases: ["USDE", "SUSDE"],
+      options: { armName: "USDC" },
+      actionName: "Running action",
+      fn: async ({ base }) => {
+        visited.push(base);
+        throw error;
+      },
+    }),
+    (thrown) => thrown === error,
+  );
+  assert.deepEqual(visited, ["USDE"]);
 });
 
 test("native sUSDe waits for maturity, then confirms unstaking before requesting a quote", async () => {

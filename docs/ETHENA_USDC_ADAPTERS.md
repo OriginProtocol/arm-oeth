@@ -145,6 +145,9 @@ leave pending API orders alone, resubmit an unexpired order not found by the API
 and revoke expired/rejected/reverted orders before obtaining a fresh RFQ and
 nonce. API timeouts or unexpected failures leave the authorization for the next
 run to reconcile. Only on-chain nonce consumption makes an order claimable.
+If settlement fails for one request, the action logs its base and request ID
+and continues through the rest of the batch and the other selected bases. It
+exits with an error after the run if any request or base failed.
 Recovery searches the last 10,000 blocks in chunks; increase `--lookback-blocks`
 if an authorization predates that window. `ETHENA_API_URL` can override the
 default `https://public.api.ethena.fi` endpoint.

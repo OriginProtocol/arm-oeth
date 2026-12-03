@@ -50,10 +50,12 @@ action({
       }),
       actionName: "Settling Ethena withdrawals",
       fn: settleEthenaUSDCWithdrawals,
+      continueOnError: true,
       options: {
         signer,
         arm,
         armName: "USDC",
+        logError: log.error,
         maxRequests: args.maxRequests,
         orderTtl: args.orderTtl,
         lookbackBlocks: args.lookbackBlocks,
