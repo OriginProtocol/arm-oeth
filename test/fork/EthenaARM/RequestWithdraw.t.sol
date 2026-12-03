@@ -13,7 +13,7 @@ contract Fork_Concrete_EthenaARM_RequestWithdraw_Test_ is Fork_Shared_Test {
     //////////////////////////////////////////////////////
     /// --- TESTS
     //////////////////////////////////////////////////////
-    function test_RequestWithdraw_FirstRequest() public {
+    function test_RequestWithdraw_FirstRequest() public requiresEthenaCooldown {
         uint256 susdeBalanceBefore = susde.balanceOf(address(ethenaARM));
         uint256 nextUnstakerIndex = ethenaAssetAdapter.nextUnstakerIndex();
         uint256 expectedAssets = susde.convertToAssets(AMOUNT_IN);
@@ -31,7 +31,7 @@ contract Fork_Concrete_EthenaARM_RequestWithdraw_Test_ is Fork_Shared_Test {
         assertEq(cooldown.underlyingAmount, expectedAssets, "unstaker cooldown amount incorrect");
     }
 
-    function test_RequestWithdraw_SecondRequest() public {
+    function test_RequestWithdraw_SecondRequest() public requiresEthenaCooldown {
         // First request
         vm.prank(operator);
         ethenaARM.requestBaseAssetRedeem(address(susde), AMOUNT_IN);
@@ -51,7 +51,7 @@ contract Fork_Concrete_EthenaARM_RequestWithdraw_Test_ is Fork_Shared_Test {
         assertEq(cooldown.underlyingAmount, susde.convertToAssets(AMOUNT_IN * 2), "second unstaker cooldown incorrect");
     }
 
-    function test_RequestWithdraw_MaxRequest() public {
+    function test_RequestWithdraw_MaxRequest() public requiresEthenaCooldown {
         uint256 balanceBefore = susde.balanceOf(address(ethenaARM));
         uint256 delay = DELAY_REQUEST;
 
@@ -76,7 +76,7 @@ contract Fork_Concrete_EthenaARM_RequestWithdraw_Test_ is Fork_Shared_Test {
         assertEq(ethenaAssetAdapter.unstakers(0), replacementUnstakers[0], "unstaker not replaced");
     }
 
-    function test_SetUnstakers_AllowsSameArrayWithPendingRequest() public {
+    function test_SetUnstakers_AllowsSameArrayWithPendingRequest() public requiresEthenaCooldown {
         vm.prank(operator);
         ethenaARM.requestBaseAssetRedeem(address(susde), AMOUNT_IN);
 
@@ -91,7 +91,7 @@ contract Fork_Concrete_EthenaARM_RequestWithdraw_Test_ is Fork_Shared_Test {
     //////////////////////////////////////////////////////
     /// --- REVERT TESTS
     //////////////////////////////////////////////////////
-    function test_RevertWhen_RequestWithdraw_RequestDelayNotPassed() public {
+    function test_RevertWhen_RequestWithdraw_RequestDelayNotPassed() public requiresEthenaCooldown {
         vm.prank(operator);
         ethenaARM.requestBaseAssetRedeem(address(susde), AMOUNT_IN);
 
@@ -110,7 +110,7 @@ contract Fork_Concrete_EthenaARM_RequestWithdraw_Test_ is Fork_Shared_Test {
         ethenaARM.requestBaseAssetRedeem(address(susde), AMOUNT_IN);
     }
 
-    function test_RevertWhen_SetUnstakers_ReplacesPendingUnstaker() public {
+    function test_RevertWhen_SetUnstakers_ReplacesPendingUnstaker() public requiresEthenaCooldown {
         vm.prank(operator);
         ethenaARM.requestBaseAssetRedeem(address(susde), AMOUNT_IN);
 
@@ -122,7 +122,7 @@ contract Fork_Concrete_EthenaARM_RequestWithdraw_Test_ is Fork_Shared_Test {
         ethenaAssetAdapter.setUnstakers(replacementUnstakers);
     }
 
-    function test_RevertWhen_RequestWithdraw_UnstakerInCooldown() public {
+    function test_RevertWhen_RequestWithdraw_UnstakerInCooldown() public requiresEthenaCooldown {
         uint256 delay = DELAY_REQUEST;
 
         // Make MAX_UNSTAKERS requests
