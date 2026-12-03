@@ -56,14 +56,14 @@ bases unless `--bases` is supplied. Explicit price, liquidity, aggregator,
 range, tolerance, and quote-amount flags apply to every selected base.
 
 Every `allocate*` action accepts an optional `--threshold` in the ARM's
-liquidity asset and defaults to: Lido `100 WETH`, EtherFi `20 WETH`, Ethena
+liquidity asset and defaults to: Lido `100 WETH`, Ethena
 `30,000 USDe`, USDC `15,000 USDC`, WETH `100 WETH`, OETH `100 WETH`. The threshold skips small liquidity
 deltas; the ARM contract determines the actual amount allocated.
 
 The allocation actions also accept an optional `--max-gas-price` in gwei. It
-defaults to `5` for Lido, EtherFi, Ethena, USDC, and WETH, and `500` for OETH.
+defaults to `5` for Lido, Ethena, USDC, and WETH, and `500` for OETH.
 
-Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the ARM's `feeCollector`. For the Lido, WETH, Ethena and USDC ARMs that is the Origin FeeSplitter (`0xbbE5…0464`), which `feeSplitterDistribute` forwards to the OGN buyback. The EtherFi ARM still pays the old buyback Safe.
+Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the ARM's `feeCollector`. For the Lido, WETH, Ethena and USDC ARMs that is the Origin FeeSplitter (`0xbbE5…0464`), which `feeSplitterDistribute` forwards to the OGN buyback.
 
 ## Lido ARM — mainnet
 
@@ -74,15 +74,6 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 | `collectLidoFees`         | `30 12 * * *`           | Collect fees from Lido ARM             |
 | `allocateLido`            | `38,08 * * * *`         | Allocate liquidity for Lido ARM        |
 | `setPricesLido`           | `*/30 * * * *`          | Set prices for Lido ARM                |
-
-## EtherFi ARM — mainnet
-
-| Action                     | Cron           | Description                                |
-| -------------------------- | -------------- | ------------------------------------------ |
-| `autoClaimEtherFiWithdraw` | `40 * * * *`   | Claim EtherFi withdrawals from EtherFi ARM |
-| `collectEtherFiFees`       | `45 23 * * *`  | Collect fees from EtherFi ARM              |
-| `allocateEtherFi`          | `52 * * * *`   | Allocate liquidity for EtherFi ARM         |
-| `setPricesEtherFi`         | `2,32 * * * *` | Set prices for EtherFi ARM                 |
 
 ## Ethena ARM — mainnet
 

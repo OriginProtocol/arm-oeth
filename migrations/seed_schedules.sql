@@ -3,8 +3,7 @@
 -- Commands match the original cron/cron-jobs.ts; the container's runContainer
 -- spawns them via sh -c in workdir /app.
 
--- Remove schedules for the superseded USD ARM and the per-ARM pause actions.
--- Their USDC and shared-action replacements are inserted below.
+-- Remove schedules for retired ARM actions, superseded pricing jobs, and per-ARM pause actions.
 DELETE FROM schedules
 WHERE product = 'arm-oeth'
   AND name IN (
@@ -16,6 +15,10 @@ WHERE product = 'arm-oeth'
     'mainnet_set_prices_usdc',
     'mainnet_set_prices_weth',
     'mainnet_auto_request_etherfi_withdraw',
+    'mainnet_auto_claim_etherfi_withdraw',
+    'mainnet_collect_etherfi_fees',
+    'mainnet_allocate_etherfi',
+    'mainnet_set_prices_etherfi',
     'mainnet_pause_usd',
     'mainnet_pause_lido',
     'mainnet_pause_etherfi',
@@ -27,21 +30,17 @@ INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, not
 ('arm-oeth', 'healthcheck',                          'cd /app && pnpm hardhat healthcheck',                                       '*/5 * * * *',           'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_lido_withdraw',   'cd /app && pnpm hardhat autoRequestLidoWithdraw --network mainnet',         '29,58 12-23,0-8 * * *', 'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_lido_withdraw',     'cd /app && pnpm hardhat autoClaimLidoWithdraw --network mainnet',           '32 0,12 * * *',         'UTC', false, NULL),
-('arm-oeth', 'mainnet_auto_claim_etherfi_withdraw',  'cd /app && pnpm hardhat autoClaimEtherFiWithdraw --network mainnet',        '40 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_ethena_withdraw', 'cd /app && pnpm hardhat autoRequestEthenaWithdraw --network mainnet',       '12 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_ethena_withdraw',   'cd /app && pnpm hardhat autoClaimEthenaWithdraw --network mainnet',         '40 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_usdc_withdraw',   'cd /app && pnpm hardhat autoRequestUSDCWithdraw --network mainnet',         '14 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_usdc_withdraw',     'cd /app && pnpm hardhat autoClaimUSDCWithdraw --network mainnet',           '44 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_collect_lido_fees',            'cd /app && pnpm hardhat collectLidoFees --network mainnet',                 '30 12 * * *',           'UTC', false, NULL),
-('arm-oeth', 'mainnet_collect_etherfi_fees',         'cd /app && pnpm hardhat collectEtherFiFees --network mainnet',              '45 23 * * *',           'UTC', false, NULL),
 ('arm-oeth', 'mainnet_collect_ethena_fees',          'cd /app && pnpm hardhat collectEthenaFees --network mainnet',               '45 23 * * *',           'UTC', false, NULL),
 ('arm-oeth', 'mainnet_collect_usdc_fees',            'cd /app && pnpm hardhat collectUSDCFees --network mainnet',                 '50 23 * * *',           'UTC', false, NULL),
 ('arm-oeth', 'mainnet_allocate_lido',                'cd /app && pnpm hardhat allocateLido --network mainnet',                    '38,08 * * * *',         'UTC', false, NULL),
-('arm-oeth', 'mainnet_allocate_etherfi',             'cd /app && pnpm hardhat allocateEtherFi --network mainnet',                 '52 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_allocate_ethena',              'cd /app && pnpm hardhat allocateEthena --network mainnet',                  '28 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_allocate_usdc',                'cd /app && pnpm hardhat allocateUSDC --network mainnet',                    '26 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_set_prices_lido',              'cd /app && pnpm hardhat setPricesLido --network mainnet',                   '*/30 * * * *',          'UTC', false, NULL),
-('arm-oeth', 'mainnet_set_prices_etherfi',           'cd /app && pnpm hardhat setPricesEtherFi --network mainnet',                '2,32 * * * *',          'UTC', false, NULL),
 ('arm-oeth', 'mainnet_set_prices_ethena',            'cd /app && pnpm hardhat setPricesEthena --network mainnet',                 '4 * * * *',             'UTC', false, NULL),
 ('arm-oeth', 'mainnet_set_prices_usdc_pyusd',        'cd /app && pnpm hardhat setPricesUSDCPYUSD --network mainnet',              '6 * * * *',             'UTC', false, NULL),
 ('arm-oeth', 'mainnet_set_prices_usdc_usdg',         'cd /app && pnpm hardhat setPricesUSDCUSDG --network mainnet',               '6 * * * *',             'UTC', false, NULL),
