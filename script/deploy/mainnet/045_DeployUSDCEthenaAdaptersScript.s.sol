@@ -15,6 +15,10 @@ import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s
 contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_DeployUSDCEthenaAdaptersScript") {
     /// @dev Maximum RFQ discount including gas: 10 = 0.1%. Owner can tune this before activation.
     uint256 internal constant MAX_REDEEM_FEE_BPS = 10;
+    /// @dev Initial expected proportional fee: 0 = 0%. Tune to the adapter's applicable USDC fee schedule.
+    uint256 internal constant EXPECTED_REDEEM_FEE_BPS = 0;
+    /// @dev Initial fixed gas estimate: 1e6 = 1 USDC per request. This is an estimate, not a quoted fee.
+    uint256 internal constant EXPECTED_REDEEM_GAS_USDC = 1e6;
 
     function _execute() internal override {
         address arm = resolver.resolve("USDC_ARM");
@@ -33,7 +37,10 @@ contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_Deploy
         proxy.initialize(
             implementation,
             owner,
-            abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (Mainnet.ARM_TALOS_RELAYER, MAX_REDEEM_FEE_BPS))
+            abi.encodeCall(
+                AbstractEthenaUSDCAssetAdapter.initialize,
+                (Mainnet.ARM_TALOS_RELAYER, MAX_REDEEM_FEE_BPS, EXPECTED_REDEEM_FEE_BPS, EXPECTED_REDEEM_GAS_USDC)
+            )
         );
     }
 
