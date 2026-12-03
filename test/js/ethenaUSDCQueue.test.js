@@ -211,7 +211,11 @@ test("request amounts use 18-decimal shares and liquidity thresholds use 6-decim
     calls.push({ requested: shares, base });
     return { name: "request" };
   };
+  ctx.arm.requestBaseAssetRedeem.staticCall = async (base, shares) => {
+    calls.push({ simulated: shares, base });
+  };
   await requestForContext(ctx, { amount: "123.456789012345678901" });
+  assert.equal(calls[0].simulated, 123456789012345678901n);
   assert.equal(
     calls.find((call) => call.requested).requested,
     123456789012345678901n,
@@ -230,9 +234,33 @@ test("request amounts use 18-decimal shares and liquidity thresholds use 6-decim
     calls.find((call) => call.requested).requested,
     200n * 10n ** 18n,
   );
+  assert.equal(calls[0].simulated, 200n * 10n ** 18n);
   calls.length = 0;
   await requestForContext(ctx, {}, async () => 0n);
   assert.deepEqual(calls, []);
+
+  const feeError = Object.assign(
+    new Error("Adapter: expected costs exceed fee cap"),
+    {
+      code: "CALL_EXCEPTION",
+      reason: "Adapter: expected costs exceed fee cap",
+    },
+  );
+  ctx.arm.requestBaseAssetRedeem.staticCall = async () => {
+    throw feeError;
+  };
+  await requestForContext(ctx, {}, async () => 500n * 10n ** 18n);
+  assert(calls.every((call) => !call.requested));
+  await assert.rejects(requestForContext(ctx, { amount: "500" }), feeError);
+
+  const rpcError = new Error("RPC unavailable");
+  ctx.arm.requestBaseAssetRedeem.staticCall = async () => {
+    throw rpcError;
+  };
+  await assert.rejects(
+    requestForContext(ctx, {}, async () => 1n),
+    rpcError,
+  );
 });
 
 test("unsafe, mismatched or excessive-fee RFQs are rejected before authorization", async () => {

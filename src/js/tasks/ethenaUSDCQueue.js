@@ -5,6 +5,7 @@ const {
   formatUnits,
   parseUnits,
   getAddress,
+  isError,
 } = require("ethers");
 const { mainnet } = require("../utils/addresses");
 const { resolveArmBase } = require("../utils/arm");
@@ -70,11 +71,30 @@ const requestForContext = async (
           liquidityDecimals: 6,
         });
   if (!amount) return;
+  const requestRedeem = ctx.arm.requestBaseAssetRedeem;
+  try {
+    await requestRedeem.staticCall(ctx.baseAddress, amount);
+  } catch (error) {
+    if (
+      options.amount !== undefined ||
+      !isError(error, "CALL_EXCEPTION") ||
+      ![
+        "Adapter: amount too small",
+        "Adapter: costs exceed assets",
+        "Adapter: expected costs exceed fee cap",
+      ].includes(error.reason)
+    )
+      throw error;
+    ctx.log(
+      `Skipping ${formatUnits(amount, 18)} ${ctx.baseSymbol} redemption: ${error.reason}`,
+    );
+    return;
+  }
   ctx.log(
     `Requesting ${formatUnits(amount, 18)} ${ctx.baseSymbol} into the USDC adapter`,
   );
   await ctx.confirm(
-    await ctx.arm.requestBaseAssetRedeem(ctx.baseAddress, amount),
+    await requestRedeem(ctx.baseAddress, amount),
     "requestBaseAssetRedeem",
   );
 };

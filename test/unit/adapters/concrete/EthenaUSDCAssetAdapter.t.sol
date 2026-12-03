@@ -566,14 +566,14 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         usdeAdapter.setExpectedRedeemCosts(5, 0.02e6);
         arm.requestBaseAssetRedeem(address(usde), 100e18);
         arm.requestBaseAssetRedeem(address(usde), 200e18);
-        usdeAdapter.setExpectedRedeemCosts(10, 0.05e6);
+        usdeAdapter.setExpectedRedeemCosts(5, 0.05e6);
         arm.requestBaseAssetRedeem(address(usde), 100e18);
         (, uint256 first,,,,,) = usdeAdapter.requests(0);
         (, uint256 second,,,,,) = usdeAdapter.requests(1);
         (, uint256 third,,,,,) = usdeAdapter.requests(2);
         assertEq(first, 99.93e6);
         assertEq(second, 199.88e6, "fixed gas deducted once for the whole request");
-        assertEq(third, 99.85e6);
+        assertEq(third, 99.9e6);
         (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(address(usde));
         assertEq(pending, first + second + third);
         _settle(usdeAdapter, 0, 100e18, 99.9e6);
@@ -614,10 +614,17 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
                 assertEq(pending, 0);
                 adapter.setExpectedRedeemCosts(10, type(uint256).max);
             }
-            // One atomic unit of positive net USDC remains valid.
-            adapter.setExpectedRedeemCosts(10, 99.9e6 - 1);
+            // The 10 bps cap permits exactly 0.1 USDC of costs on 100 USDe.
+            adapter.setExpectedRedeemCosts(5, 0.05e6 + 1);
+            vm.expectRevert("Adapter: expected costs exceed fee cap");
+            arm.requestBaseAssetRedeem(base, shares);
+            assertEq(adapter.totalRequests(), id);
+            assertEq(arm.totalAssets(), beforeAssets);
+            assertEq(usde.balanceOf(address(adapter)), 0);
+
+            adapter.setExpectedRedeemCosts(5, 0.05e6);
             (, uint256 expected) = arm.requestBaseAssetRedeem(base, shares);
-            assertEq(expected, 1);
+            assertEq(expected, 99.9e6);
             // Clear the request so the next mode starts with an empty sUSDe queue.
             if (mode == 2) {
                 vm.warp(block.timestamp + 1 days);
@@ -667,9 +674,10 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         expectedFee = uint16(bound(expectedFee, 0, 10));
         actualFee = uint16(bound(actualFee, 0, 10));
         uint256 gross = uint256(amount) / 1e12;
-        uint256 afterFee = gross * (10_000 - expectedFee) / 10_000;
+        uint256 afterFee = uint256(amount) * (10_000 - expectedFee) / (10_000 * 1e12);
         vm.assume(afterFee > 0);
-        gasCost = uint64(bound(gasCost, 0, afterFee - 1));
+        uint256 minimum = uint256(amount) * 9_990 / (10_000 * 1e12);
+        gasCost = uint64(bound(gasCost, 0, afterFee - (minimum == 0 ? 1 : minimum)));
         uint256 expected = afterFee - gasCost;
         uint128 received = uint128(uint256(amount) * (10_000 - actualFee) / (10_000 * 1e12));
         vm.assume(received > 0);

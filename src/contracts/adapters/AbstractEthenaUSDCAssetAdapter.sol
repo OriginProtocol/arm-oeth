@@ -129,7 +129,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
             order.nonce > 0 && order.nonce <= type(uint64).max && !reservedNonces[order.nonce], "Adapter: invalid nonce"
         );
         minting.verifyNonce(address(this), order.nonce);
-        uint256 minimum = request.usdeAmount * (10_000 - maxRedeemFeeBps) / (10_000 * USDE_SCALE);
+        uint256 minimum = _netUSDC(request.usdeAmount, maxRedeemFeeBps);
         require(order.collateral_amount > 0 && order.collateral_amount >= minimum, "Adapter: excessive fee");
 
         bytes32 orderHash = minting.hashOrder(order);
@@ -201,15 +201,19 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         OZERC20(address(usdc)).safeTransfer(arm, assetsReceived);
     }
 
+    function _netUSDC(uint256 usdeAmount, uint256 feeBps) internal pure returns (uint256) {
+        return usdeAmount * (10_000 - feeBps) / (10_000 * USDE_SCALE);
+    }
+
     function _queue(uint256 shares, uint256 usdeAmount, address unstaker)
         internal
         returns (uint256 sharesRequested, uint256 assetsExpected)
     {
-        uint256 grossAssets = usdeAmount / USDE_SCALE;
-        require(grossAssets > 0, "Adapter: amount too small");
-        uint256 afterFee = grossAssets * (10_000 - expectedRedeemFeeBps) / 10_000;
+        require(usdeAmount >= USDE_SCALE, "Adapter: amount too small");
+        uint256 afterFee = _netUSDC(usdeAmount, expectedRedeemFeeBps);
         require(afterFee > expectedRedeemGasUSDC, "Adapter: costs exceed assets");
         assetsExpected = afterFee - expectedRedeemGasUSDC;
+        require(assetsExpected >= _netUSDC(usdeAmount, maxRedeemFeeBps), "Adapter: expected costs exceed fee cap");
         uint256 requestId = totalRequests++;
         requests[requestId] = Request(shares, assetsExpected, usdeAmount, unstaker, bytes32(0), 0, 0);
         emit RedeemRequested(requestId, shares, assetsExpected);
