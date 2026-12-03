@@ -94,13 +94,20 @@ const setPrices = async (options) => {
     wrapped !== undefined ? wrapped : !config.peggedToLiquidityAsset;
   // Base asset decimals used to scale aggregator quote amounts. Legacy ARM
   // configs don't expose baseAssetDecimals as all their assets are 18 decimals.
-  const baseDecimals = Number(config.baseAssetDecimals ?? 18);
+  const baseDecimals = Number(
+    config.baseAssetDecimals ??
+      (await new Contract(
+        baseAddress,
+        ["function decimals() view returns (uint8)"],
+        signer,
+      ).decimals({ blockTag: options.blockTag })),
+  );
   const liquidityDecimals = Number(
     await new Contract(
       liquidityAddress,
       ["function decimals() view returns (uint8)"],
       signer,
-    ).decimals(),
+    ).decimals({ blockTag: options.blockTag }),
   );
 
   log(`Getting current ARM prices:`);
@@ -202,7 +209,7 @@ const setPrices = async (options) => {
             ? await convertToAsset(baseAddress, dexAmount, signer)
             : await (
                 await adapterContract(config.adapter, signer)
-              ).convertToAssets(amountIn);
+              ).convertToAssets(amountIn, { blockTag: options.blockTag });
         const convertedDecimals =
           config.adapter === ZeroAddress ? 18 : liquidityDecimals;
         const wrapPrice =

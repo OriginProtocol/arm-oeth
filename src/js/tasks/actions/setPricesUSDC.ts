@@ -5,9 +5,15 @@ import { action } from "../lib/action";
 import { setPrices } from "../armPrices";
 import { setPricesForBases } from "../../utils/priceActionUtils";
 import { mainnet } from "../../utils/addresses";
+import { resolveARMTranche } from "../../utils/armTranchePricing";
+import { scaledInt } from "../../utils/tranchePricing";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
-const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
+const DEFAULT_LADDER = "50:2.5,70:3.5,85:5";
+
+const registerSetPricesUSDCAction = (
+  base: "PYUSD" | "USDG" | "USDE" | "SUSDE",
+) =>
   action({
     name: `setPricesUSDC${base}`,
     description: `Set ${base} prices for USDC ARM`,
@@ -18,13 +24,13 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
       t
         .addOptionalParam(
           "buyPrice",
-          "Exact buy price; when set, sellPrice must also be set (USDC per base asset).",
+          "Exact normalized buy price; supply sellPrice too. For sUSDe, 1 is its adapter NAV in USDC.",
           undefined,
           types.float,
         )
         .addOptionalParam(
           "sellPrice",
-          "Exact sell price; when set, buyPrice must also be set (base asset per USDC).",
+          "Exact normalized sell price; supply buyPrice too. For sUSDe, 1 is its adapter NAV in USDC.",
           undefined,
           types.float,
         )
@@ -42,25 +48,25 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
         )
         .addOptionalParam(
           "maxBuyPrice",
-          "Upper bound for buy-side price (USDC per base asset).",
+          "Upper bound for the normalized buy price (1 = adapter NAV in USDC).",
           0.99995,
           types.float,
         )
         .addOptionalParam(
           "minBuyPrice",
-          "Lower bound for buy-side price (USDC per base asset).",
+          "Lower bound for the normalized buy price (1 = adapter NAV in USDC).",
           0.998,
           types.float,
         )
         .addOptionalParam(
           "maxSellPrice",
-          "Upper bound for sell-side price (USDC per base asset).",
+          "Upper bound for the normalized sell price (1 = adapter NAV in USDC).",
           1.0,
           types.float,
         )
         .addOptionalParam(
           "minSellPrice",
-          "Lower bound for sell-side price (USDC per base asset).",
+          "Lower bound for the normalized sell price (1 = adapter NAV in USDC).",
           0.99997,
           types.float,
         )
@@ -111,6 +117,54 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
           "Swap fee in basis points used by setPrices when computing target prices.",
           2,
           types.float,
+        )
+        .addOptionalParam(
+          "tranche",
+          "Use a liquidity tranche for the buy limit and DEX quote size, with a utilisation ladder for the maximum buy price. Overrides --buy-amount and --amount.",
+          false,
+          types.boolean,
+        )
+        .addOptionalParam(
+          "tranchePct",
+          "Independent per-asset tranche as a percentage of available USDC (35 = 35%).",
+          35,
+          types.float,
+        )
+        .addOptionalParam(
+          "trancheStep",
+          "Tranche rounding step in USDC (25000 = round to 25,000 USDC).",
+          25000,
+          types.float,
+        )
+        .addOptionalParam(
+          "trancheMin",
+          "Minimum tranche in USDC; below it the whole available liquidity is the tranche.",
+          25000,
+          types.float,
+        )
+        .addOptionalParam(
+          "ladder",
+          "Utilisation ladder 'u%:bps,...', linearly interpolated. 50:2.5,70:3.5,85:5 = 2.5 bps below 50%, 3.5 bps at 70%, 5 bps from 85%.",
+          DEFAULT_LADDER,
+          types.string,
+        )
+        .addOptionalParam(
+          "ladderStep",
+          "Discount quantisation in basis points (0.25 = 0.25 bps notches).",
+          0.25,
+          types.float,
+        )
+        .addOptionalParam(
+          "capTolerance",
+          "Share of the tranche consumed before the buy limit alone triggers an update (0.25 = 25%).",
+          0.25,
+          types.float,
+        )
+        .addOptionalParam(
+          "dryrun",
+          "Compute and log target prices without sending a transaction.",
+          false,
+          types.boolean,
         ),
     run: async ({ signer, log, args }) => {
       const arm = new ethers.Contract(
@@ -118,10 +172,56 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
         multiAssetARMAbi,
         signer,
       );
+      const blockTag = await signer.provider!.getBlockNumber();
+      const trancheParams = args.tranche
+        ? {
+            tranchePctBps: scaledInt(
+              args.tranchePct,
+              100,
+              "tranche percentage",
+            ),
+            trancheStepWei: ethers.parseUnits(args.trancheStep.toString(), 6),
+            trancheMinWei: ethers.parseUnits(args.trancheMin.toString(), 6),
+            ladder: args.ladder,
+            ladderStepBps100: scaledInt(args.ladderStep, 100, "ladder step"),
+            buyCapToleranceBps: scaledInt(
+              args.capTolerance,
+              10000,
+              "cap tolerance",
+            ),
+          }
+        : undefined;
+
+      if (
+        trancheParams &&
+        (args.buyAmount !== undefined || args.amount !== undefined)
+      ) {
+        log.warn(
+          "--tranche is set: --buy-amount and --amount are ignored, the tranche sets both",
+        );
+      }
+      const setPricesFn = trancheParams
+        ? async (options: any) => {
+            const overrides = await resolveARMTranche({
+              arm,
+              armName: "USDC",
+              base,
+              blockTag,
+              maxBuyPrice: options.maxBuyPrice,
+              ...trancheParams,
+            });
+            return setPrices({
+              ...options,
+              buyAmount: overrides.buyAmount,
+              amount: overrides.amount,
+              maxBuyPrice: overrides.maxBuyPrice,
+            });
+          }
+        : setPrices;
 
       log.info(`Setting ${base} prices for USDC ARM`);
       await setPricesForBases({
-        setPrices,
+        setPrices: setPricesFn,
         bases: [base],
         options: {
           signer,
@@ -144,8 +244,10 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
           dynamicOffset: args.dynamicOffset,
           dynamicOffsetFullSpreadPrice: args.dynamicOffsetFullSpreadPrice,
           priceOffset: true,
-          blockTag: "latest",
-          wrapped: false,
+          blockTag,
+          wrapped: base === "SUSDE",
+          dryrun: args.dryrun,
+          buyCapToleranceBps: trancheParams?.buyCapToleranceBps,
         },
       });
     },
@@ -153,3 +255,5 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
 
 registerSetPricesUSDCAction("PYUSD");
 registerSetPricesUSDCAction("USDG");
+registerSetPricesUSDCAction("USDE");
+registerSetPricesUSDCAction("SUSDE");

@@ -79,8 +79,8 @@ requests and orders are isolated from the legacy adapter's storage and queue.
 The USDC actions support both Paxos (PYUSD/USDG) and Ethena (USDe/sUSDe). With
 `--bases all` (the default), request and claim actions discover the registered
 base assets on-chain. Explicit base lists remain supported. The settlement
-action discovers only registered Ethena bases. Pricing and the legacy Ethena
-ARM actions are unchanged.
+action discovers only registered Ethena bases. The legacy Ethena ARM actions
+are unchanged.
 
 Run these as separate recurring Talos actions, in this order:
 
@@ -117,6 +117,16 @@ default `https://public.api.ethena.fi` endpoint.
 The action tests use a simulated API and do not submit live orders. Production
 activation still requires each adapter's Ethena whitelisting and validation of
 the API flow with Ethena.
+
+## Pricing
+
+`setPricesUSDCUSDE` and `setPricesUSDCSUSDE` support the same opt-in
+`--tranche true` utilisation ladder as the PYUSD/USDG pricing actions. Tranches
+and buy caps use USDC units; sUSDe reference prices are normalized by its live
+adapter exchange rate. Each asset has an independent configurable tranche over
+the ARM's shared liquidity. See [Talos pricing parameters](ACTIONS.md) for
+defaults, dry-run examples, and cap refresh behaviour. Pricing actions and
+tranche mode must be enabled explicitly in the relevant schedules.
 
 ## Verification
 

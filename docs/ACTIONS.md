@@ -50,6 +50,35 @@ fills (39% of the historical volume lands within 10 minutes of the previous
 fill, 22% within 2). The cadence does not drive the number of transactions;
 the price tolerance, the ladder quantisation and `--cap-tolerance` do.
 
+The same opt-in mode is available on `setPricesUSDCPYUSD`, `setPricesUSDCUSDG`,
+`setPricesUSDCUSDE`, and `setPricesUSDCSUSDE`. Existing schedules keep their
+non-tranche behaviour until `--tranche true` is supplied. Defaults match Ethena:
+35% of available liquidity per asset, a 25,000 USDC rounding step and minimum,
+the ladder `50:2.5,70:3.5,85:5`, 0.25 bps discount notches, and a 25% cap refresh
+tolerance. Each asset's settings can be overridden independently.
+
+```sh
+pnpm hardhat setPricesUSDCUSDE --network mainnet --tranche true --dryrun true
+pnpm hardhat setPricesUSDCSUSDE --network mainnet --tranche true --tranche-pct 25 --ladder '50:2.5,70:3.5,85:5' --dryrun true
+```
+
+USDC tranche sizes, rounding steps, minimums, and buy limits are in USDC units
+(6 decimals). DEX quote sizes are converted through the adapter into base-token
+units (6 decimals for PYUSD/USDG; 18 for USDe/sUSDe), with a minimum quote value
+of 1,000 USDC even when less liquidity is available. A low-liquidity tranche
+still limits buys to the available liquidity. sUSDe DEX prices are normalized
+by its adapter exchange rate: an ARM price of `1` means its USDC NAV, rather
+than 1 USDC per raw sUSDe share. The other three bases use pegged prices.
+
+All four actions use the same ARM-wide utilisation and shared available USDC,
+but set independent per-asset buy caps. Their advertised caps can sum above
+available liquidity; they do not reserve liquidity. Schedule-specific tranche
+percentages can be used to tune exposure to each asset. Tranche mode overrides
+explicit buy-cap and quote amounts, while an explicit buy/sell price pair still
+bypasses DEX and ladder pricing. Existing USDC price guards and fee parameters
+remain configurable; ladder discounts do not automatically include Ethena RFQ
+fees. Chain reads for each pricing run use one pinned block.
+
 `setPricesWETH` uses the Lido pricing profile and 1Inch for `STETH,WSTETH`, and
 the EtherFi pricing profile and Kyber for `EETH,WEETH`. It processes all four
 bases unless `--bases` is supplied. Explicit price, liquidity, aggregator,
@@ -102,8 +131,10 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 | `autoClaimUSDCWithdraw`   | `44 * * * *`  | Claim USDC settled by Paxos redemptions for the USDC ARM             |
 | `collectUSDCFees`         | `50 23 * * *` | Collect fees from USDC ARM                                           |
 | `allocateUSDC`            | `26 * * * *`  | Allocate liquidity for USDC ARM                                      |
-| `setPricesUSDCPYUSD`      | `6 * * * *`   | Set PYUSD prices for USDC ARM                                        |
-| `setPricesUSDCUSDG`       | `6 * * * *`   | Set USDG prices for USDC ARM                                         |
+| `setPricesUSDCPYUSD`      | `6 * * * *`   | Set PYUSD prices; optional tranche/ladder mode                        |
+| `setPricesUSDCUSDG`       | `6 * * * *`   | Set USDG prices; optional tranche/ladder mode                         |
+| `setPricesUSDCUSDE`       | Not scheduled | Set USDe prices; optional tranche/ladder mode                         |
+| `setPricesUSDCSUSDE`      | Not scheduled | Set sUSDe prices using its exchange rate; optional tranche/ladder mode |
 
 ## WETH ARM — mainnet
 
