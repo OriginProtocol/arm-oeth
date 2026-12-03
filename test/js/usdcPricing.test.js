@@ -230,10 +230,42 @@ const loadWith = (relativePath, mocks) => {
 };
 
 const actionFixture = (base, setup = {}) => {
-  const f = fixture(base);
+  const f = fixture(base, { rate: setup.rate });
   const sent = [];
   const dex = [];
   const warnings = [];
+  const quoteRequests = [];
+  const aggregatorMocks = {
+    axios: {
+      get: async (_url, { params }) => {
+        quoteRequests.push(params);
+        const isBuy = (params.tokenIn ?? params.src) === mainnet.USDC;
+        const input = BigInt(params.amountIn ?? params.amount);
+        const output = isBuy
+          ? (input * 10n ** BigInt(f.baseDecimals) * 10n ** 18n) /
+            (10n ** 6n * f.exchangeRate)
+          : (input * f.exchangeRate * 10n ** 6n) /
+            (10n ** BigInt(f.baseDecimals) * 10n ** 18n);
+        return {
+          data: {
+            data: {
+              routeSummary: { amountOut: output.toString(), gas: "100000" },
+            },
+            dstAmount: output.toString(),
+            gas: "100000",
+          },
+        };
+      },
+    },
+    "./time": { sleep: async () => {} },
+    "../utils/time": { sleep: async () => {} },
+  };
+  const realAggregator = setup.realAggregator
+    ? loadWith(
+        `../../src/js/utils/${setup.realAggregator === "inch" ? "1Inch" : "kyber"}.js`,
+        aggregatorMocks,
+      )
+    : undefined;
   const tokenContract = class {
     constructor(address) {
       return {
@@ -255,18 +287,25 @@ const actionFixture = (base, setup = {}) => {
         return {};
       },
     },
-    "../utils/kyber": {
-      getKyberPrices: async (...args) => {
-        dex.push(args);
-        const rate = f.exchangeRate;
-        return {
-          sellPrice:
-            (parseUnits(setup.dexSell ?? "0.9999", 18) * rate) / 10n ** 18n,
-          buyPrice: (parseUnits("1.0001", 18) * rate) / 10n ** 18n,
-          midPrice: rate,
-        };
-      },
-    },
+    "../utils/kyber":
+      setup.realAggregator === "kyber"
+        ? realAggregator
+        : {
+            getKyberPrices: async (...args) => {
+              dex.push(args);
+              const rate = f.exchangeRate;
+              return {
+                sellPrice:
+                  (parseUnits(setup.dexSell ?? "0.9999", 18) * rate) /
+                  10n ** 18n,
+                buyPrice: (parseUnits("1.0001", 18) * rate) / 10n ** 18n,
+                midPrice: rate,
+              };
+            },
+          },
+    ...(setup.realAggregator === "inch"
+      ? { "../utils/1Inch": realAggregator }
+      : {}),
     "../utils/txLogger": { logTxDetails: async () => {} },
   });
   const configs = [];
@@ -308,7 +347,17 @@ const actionFixture = (base, setup = {}) => {
       log: { info: () => {}, warn: (message) => warnings.push(message) },
       args: { ...defaults, ...args },
     });
-  return { ...f, sent, dex, warnings, defaults, configs, run };
+  return {
+    ...f,
+    sent,
+    dex,
+    warnings,
+    defaults,
+    configs,
+    run,
+    quoteRequests,
+    realAggregator,
+  };
 };
 
 for (const base of Object.keys(bases)) {
@@ -337,6 +386,7 @@ for (const base of Object.keys(bases)) {
     assert.equal(dex[0][0], base === "SUSDE" ? "80000.0" : "100000.0");
     assert.equal(dex[0][2], baseDecimals);
     assert.equal(dex[0][3], 6);
+    assert.equal(dex[0][4], "100000.0");
     for (const call of calls.filter((call) => call.method))
       assert.equal(call.blockTag, 321, call.method);
   });
@@ -404,3 +454,96 @@ test("independent actions support different tranche percentages and leave unlimi
   assert.equal(b.sent[0].buyAmount, usdc(100000));
   assert.equal(a.sent[0].sellAmount, armUtils.MAX_SWAP_LIQUIDITY);
 });
+
+const withTestAPIKey = async (run) => {
+  const previous = process.env.ONEINCH_API_KEY;
+  process.env.ONEINCH_API_KEY = "test-key-http-is-mocked";
+  try {
+    await run();
+  } finally {
+    if (previous === undefined) delete process.env.ONEINCH_API_KEY;
+    else process.env.ONEINCH_API_KEY = previous;
+  }
+};
+
+for (const aggregator of ["kyber", "inch"]) {
+  test(`${aggregator}: real pricing path handles a non-round sUSDe exchange rate without losing precision`, async () => {
+    await withTestAPIKey(async () => {
+      const f = actionFixture("SUSDE", {
+        realAggregator: aggregator,
+        rate: "1.234567890123456789",
+      });
+      f.context.config.buyLiquidityRemaining = 0n;
+      await f.run({ tranche: true, inch: aggregator === "inch" });
+      assert.equal(f.quoteRequests.length, 2);
+      assert.equal(
+        f.quoteRequests[0].amountIn ?? f.quoteRequests[0].amount,
+        "75000000000",
+      );
+      assert.equal(
+        f.quoteRequests[1].amountIn ?? f.quoteRequests[1].amount,
+        "60750000546750004976032",
+      );
+      assert.equal(f.sent.length, 1);
+      assert.equal(f.sent[0].buyAmount, usdc(75000));
+      assert.equal(f.sent[0].buyPrice, price("0.99955"));
+    });
+  });
+
+  test(`${aggregator}: deployed sUSDe conversion regression preserves each direction's exact atomic amount`, async () => {
+    await withTestAPIKey(async () => {
+      const f = actionFixture("SUSDE", { realAggregator: aggregator });
+      // convertToShares(75,000e18) on mainnet sUSDe at block 26,531,928.
+      const amount = "59475.625177804244112335";
+      const assets = { liquid: mainnet.USDC, base: mainnet.sUSDe };
+      if (aggregator === "kyber") {
+        await f.realAggregator.getKyberPrices(amount, assets, 18, 6, "75000");
+      } else {
+        await f.realAggregator.get1InchPrices(
+          amount,
+          assets,
+          0n,
+          1,
+          18,
+          6,
+          "75000",
+        );
+      }
+      assert.equal(
+        f.quoteRequests[0].amountIn ?? f.quoteRequests[0].amount,
+        "75000000000",
+      );
+      assert.equal(
+        f.quoteRequests[1].amountIn ?? f.quoteRequests[1].amount,
+        "59475625177804244112335",
+      );
+    });
+  });
+
+  test(`${aggregator}: callers omitting the new liquidity amount retain scalar quote behaviour`, async () => {
+    await withTestAPIKey(async () => {
+      const f = actionFixture("USDE", { realAggregator: aggregator });
+      const assets = { liquid: mainnet.USDC, base: mainnet.USDe };
+      if (aggregator === "kyber") {
+        await f.realAggregator.getKyberPrices("123.456789", assets, 18, 6);
+      } else {
+        await f.realAggregator.get1InchPrices(
+          "123.456789",
+          assets,
+          0n,
+          1,
+          18,
+          6,
+        );
+      }
+      assert.equal(
+        f.quoteRequests[0].amountIn ?? f.quoteRequests[0].amount,
+        "123456789",
+      );
+      assert.equal(
+        f.quoteRequests[1].amountIn ?? f.quoteRequests[1].amount,
+        "123456789000000000000",
+      );
+    });
+  });
+}

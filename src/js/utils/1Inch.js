@@ -96,6 +96,7 @@ const get1InchSwapQuote = async ({
  * @param {*} chainId chain id of the network to quote on
  * @param {*} baseDecimals decimals of the base asset. eg 18 for stETH, 6 for PYUSD
  * @param {*} liquidityDecimals decimals of the liquidity asset. eg 18 for WETH, 6 for USDC
+ * @param {*} liquidityQuoteAmount optional buy-side amount in liquidity tokens, eg 75000 USDC; defaults to amount
  */
 const get1InchPrices = async (
   amount,
@@ -107,11 +108,16 @@ const get1InchPrices = async (
   chainId = 1,
   baseDecimals = 18,
   liquidityDecimals = baseDecimals,
+  liquidityQuoteAmount = amount,
 ) => {
   // Scale amounts to 18 decimals so price ratios are 1e18-scaled even when
   // the base and liquidity assets have different decimals (6 or 18).
   const scaleTo18 = (value, decimals) => value * 10n ** BigInt(18 - decimals);
-  const liquidAmountIn = parseUnits(amount.toString(), liquidityDecimals);
+  const liquidAmountIn = parseUnits(
+    liquidityQuoteAmount.toString(),
+    liquidityDecimals,
+  );
+  const baseAmountIn = parseUnits(amount.toString(), baseDecimals);
 
   const buyQuote = await get1InchSwapQuote({
     fromAsset: assets.liquid,
@@ -129,7 +135,6 @@ const get1InchPrices = async (
 
   await sleep(800);
 
-  const baseAmountIn = parseUnits(amount.toString(), baseDecimals);
   const sellQuote = await get1InchSwapQuote({
     fromAsset: assets.base,
     toAsset: assets.liquid,
