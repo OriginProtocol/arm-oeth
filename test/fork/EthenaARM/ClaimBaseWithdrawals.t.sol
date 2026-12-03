@@ -14,7 +14,7 @@ contract Fork_Concrete_EthenaARM_ClaimBaseWithdrawals_Test_ is Fork_Shared_Test 
     //////////////////////////////////////////////////////
     /// --- TESTS
     //////////////////////////////////////////////////////
-    function test_ClaimBaseWithdrawals_FirstRequest() public {
+    function test_ClaimBaseWithdrawals_FirstRequest() public requiresEthenaCooldown {
         vm.prank(operator);
         ethenaARM.requestBaseAssetRedeem(address(susde), AMOUNT_IN);
 
@@ -46,7 +46,7 @@ contract Fork_Concrete_EthenaARM_ClaimBaseWithdrawals_Test_ is Fork_Shared_Test 
         ethenaARM.claimBaseAssetRedeem(address(susde), AMOUNT_IN);
     }
 
-    function test_RevertWhen_ClaimBaseWithdrawals_InvalidUnstaker() public {
+    function test_RevertWhen_ClaimBaseWithdrawals_InvalidUnstaker() public requiresEthenaCooldown {
         vm.prank(operator);
         ethenaARM.requestBaseAssetRedeem(address(susde), AMOUNT_IN);
         address unstaker = ethenaAssetAdapter.unstakers(0);
