@@ -258,18 +258,56 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         usde.mint(address(arm), 100e18);
         arm.requestBaseAssetRedeem(address(usde), 100e18);
         IEthenaMinting.Order memory oldOrder = _order(usdeAdapter, 100e18, 100e6, 1);
+        bytes32 oldHash = minting.hashOrder(oldOrder);
         usdeAdapter.authorizeOrder(0, oldOrder);
-        usdeAdapter.cancelOrder(0);
+        usdeAdapter.cancelOrder(0, oldHash);
         assertEq(usdeAdapter.isValidSignature(minting.hashOrder(oldOrder), ""), bytes4(0xffffffff));
         vm.expectRevert("Minting: invalid signature");
         _execute(oldOrder);
         IEthenaMinting.Order memory replacement = _order(usdeAdapter, 100e18, 99.9e6, 2);
+        bytes32 replacementHash = minting.hashOrder(replacement);
         usdeAdapter.authorizeOrder(0, replacement);
         _execute(replacement);
         vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
-        usdeAdapter.cancelOrder(0);
+        usdeAdapter.cancelOrder(0, replacementHash);
         arm.claimBaseAssetRedeem(address(usde), 100e18);
         assertFalse(usdeAdapter.approvedOrders(minting.hashOrder(replacement)));
+    }
+
+    function test_Cancel_StaleHashPreservesReplacementAndOtherRequest() public {
+        usde.mint(address(arm), 200e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        IEthenaMinting.Order memory oldOrder = _order(usdeAdapter, 100e18, 100e6, 1);
+        IEthenaMinting.Order memory other = _order(usdeAdapter, 100e18, 100e6, 2);
+        bytes32 oldHash = minting.hashOrder(oldOrder);
+        bytes32 otherHash = minting.hashOrder(other);
+        usdeAdapter.authorizeOrder(0, oldOrder);
+        usdeAdapter.authorizeOrder(1, other);
+        vm.expectRevert("Adapter: order changed");
+        usdeAdapter.cancelOrder(0, otherHash);
+        vm.expectRevert("Adapter: order changed");
+        usdeAdapter.cancelOrder(0, bytes32(0));
+        // Worker B cancels X and authorizes Y while worker A still intends to cancel X.
+        usdeAdapter.cancelOrder(0, oldHash);
+        vm.expectRevert("Adapter: no order");
+        usdeAdapter.cancelOrder(0, oldHash);
+        IEthenaMinting.Order memory replacement = _order(usdeAdapter, 100e18, 99.9e6, 3);
+        bytes32 replacementHash = minting.hashOrder(replacement);
+        usdeAdapter.authorizeOrder(0, replacement);
+        bytes32 beforeState = _settlementState(usdeAdapter, address(usde), 0);
+        vm.expectRevert("Adapter: order changed");
+        usdeAdapter.cancelOrder(0, oldHash);
+        assertEq(_settlementState(usdeAdapter, address(usde), 0), beforeState);
+        assertFalse(usdeAdapter.approvedOrders(oldHash));
+        assertTrue(usdeAdapter.approvedOrders(replacementHash));
+        assertTrue(usdeAdapter.approvedOrders(otherHash));
+        // The replacement remains executable, and both FIFO requests can still be claimed.
+        _execute(replacement);
+        _execute(other);
+        (uint256 claimed,, uint256 received) = arm.claimBaseAssetRedeem(address(usde), 200e18);
+        assertEq(claimed, 200e18);
+        assertEq(received, 199.9e6);
     }
 
     function test_Donation_DoesNotMakeUnexecutedOrderClaimable() public {
@@ -419,7 +457,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         vm.expectRevert(OwnableOperable.OnlyOperatorOrOwner.selector);
         susdeAdapter.claimUnstake(0);
         vm.expectRevert(OwnableOperable.OnlyOperatorOrOwner.selector);
-        usdeAdapter.cancelOrder(0);
+        usdeAdapter.cancelOrder(0, bytes32(0));
         vm.stopPrank();
         IEthenaMinting.Order memory order = _order(usdeAdapter, 100e18, 100e6, 1);
         vm.prank(stranger);

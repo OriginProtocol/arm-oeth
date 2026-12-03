@@ -113,7 +113,10 @@ const settleRequest = async (ctx, id) => {
       if (await ctx.adapter.orderExecuted(id)) return;
       if ((await ctx.adapter.requests(id)).orderHash !== request.orderHash)
         return;
-      await ctx.confirm(await ctx.adapter.cancelOrder(id), "cancelOrder");
+      await ctx.confirm(
+        await ctx.adapter.cancelOrder(id, request.orderHash),
+        "cancelOrder",
+      );
       order = undefined;
     }
     // A not_found order may have been authorized just before a crash: resubmit the exact calldata.
