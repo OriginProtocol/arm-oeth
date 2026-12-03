@@ -53,7 +53,7 @@ successful settlement. Donated USDC cannot make an unexecuted order claimable.
 
 ## Deployment and activation
 
-`046_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies and implementations
+`045_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies and implementations
 bound to the existing USDC ARM. Their owner is the current USDC ARM owner; their
 operator is Talos. It initializes a 10 bps maximum RFQ discount. Its `_fork()`
 path rehearses the owner's `addBaseAsset` transactions, with parity cross prices

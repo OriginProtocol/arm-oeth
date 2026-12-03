@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
 import {Resolver} from "script/deploy/helpers/Resolver.sol";
 import {State} from "script/deploy/helpers/DeploymentTypes.sol";
-import {$046_DeployUSDCEthenaAdaptersScript} from "script/deploy/mainnet/046_DeployUSDCEthenaAdaptersScript.s.sol";
+import {$045_DeployUSDCEthenaAdaptersScript} from "script/deploy/mainnet/045_DeployUSDCEthenaAdaptersScript.s.sol";
 import {Mainnet} from "contracts/utils/Addresses.sol";
 import {IERC20, IStakedUSDe, IEthenaMinting} from "contracts/Interfaces.sol";
 import {Proxy} from "contracts/Proxy.sol";
@@ -86,7 +86,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         resolver.setState(State.FORK_TEST);
         address armAddress = 0x9E3A7026E5767F2d7Ff5e83b0ed011005f45a170;
         resolver.addContract("USDC_ARM", armAddress);
-        $046_DeployUSDCEthenaAdaptersScript deployment = new $046_DeployUSDCEthenaAdaptersScript();
+        $045_DeployUSDCEthenaAdaptersScript deployment = new $045_DeployUSDCEthenaAdaptersScript();
         deployment.run();
         deployment.runFork(); // Registration remains idempotent on replay.
         MultiAssetARM arm = MultiAssetARM(payable(armAddress));
