@@ -178,25 +178,34 @@ git commit -m "Add deployment: 017_UpgradeLidoARM"
 
 ### Direct Morpho Blue markets (deployment 046)
 
-`046_DeployUSDCMorphoBlueMarketsScript` deploys five proxies, each with its own implementation
+`046_DeployUSDCMorphoBlueMarketsScript` deploys nine proxies, each with its own implementation
 and immutable Morpho market parameters. Broadcasting deploys the wrappers; registering them is
 a separate 5/8 multisig action. The deployment's `_fork()` simulates this registration for testing.
 
-After deployment, the 5/8 multisig calls `USDC_ARM.addMarkets(address[])` with these five proxy
+After deployment, the 5/8 multisig calls `USDC_ARM.addMarkets(address[])` with these nine proxy
 addresses from `build/deployments-1.json` (use the entries without the `_IMPL` suffix):
 
 - `USDC_ARM_MORPHO_BLUE_OETH`
 - `USDC_ARM_MORPHO_BLUE_WBTC`
-- `USDC_ARM_MORPHO_BLUE_CBBTC_BA3BA077`
 - `USDC_ARM_MORPHO_BLUE_CBBTC_64D65C9A`
 - `USDC_ARM_MORPHO_BLUE_MF_ONE`
+- `USDC_ARM_MORPHO_BLUE_WSTETH`
+- `USDC_ARM_MORPHO_BLUE_WETH`
+- `USDC_ARM_MORPHO_BLUE_WFALCONX`
+- `USDC_ARM_MORPHO_BLUE_PST`
+- `USDC_ARM_MORPHO_BLUE_PRIME`
 
-The mF-ONE/USDC market uses 91.5% LLTV (`0.915e18 = 91.5%`); the other four use 86%
-(`0.86e18 = 86%`). Its market ID is
-`0xef2c308b5abecf5c8750a1aa82b47c558005feb7a03f4f8e1ad682d71ac8d0ba`
-([Morpho market](https://app.morpho.org/ethereum/variable/0xef2c308b5abecf5c8750a1aa82b47c558005feb7a03f4f8e1ad682d71ac8d0ba/usdc-mf-one)).
+The mF-ONE/USDC and wFalconX/USDC markets use 91.5% LLTV (`0.915e18 = 91.5%`);
+the other seven use 86% (`0.86e18 = 86%`). The partner market IDs are:
 
-Verify `supportedMarkets(proxy)` for all five. Registration leaves `activeMarket` unchanged;
+| Collateral | Morpho market ID |
+| --- | --- |
+| mF-ONE | `0xef2c308b5abecf5c8750a1aa82b47c558005feb7a03f4f8e1ad682d71ac8d0ba` |
+| wFalconX | `0x2a0b893471c785a1f0fda00df7fca578b703eef7ae7186d2429c2824b5212467` |
+| PST | `0x002278ea242ec722813b4fe3c8eeaa07dbc331c731cc0b4248a1bf0771f933ea` |
+| PRIME | `0x755f954513d31d5f24aaf3d0cdc5e913a28383f8ea8ff85be9ffffa7371fb64d` |
+
+Verify `supportedMarkets(proxy)` for all nine. Registration leaves `activeMarket` unchanged;
 the operator can then call `setActiveMarket(proxy)` to select a market and allocate liquidity.
 Once registration is confirmed on-chain, set this script's `tsGovernance` to `1` in the deployment
 file so subsequent fork runs can skip its manual-action simulation.
