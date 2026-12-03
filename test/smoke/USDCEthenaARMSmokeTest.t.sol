@@ -191,16 +191,16 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         IEthenaSmokeAdmin(address(minting)).addWhitelistedBenefactor(address(adapter));
         vm.stopPrank();
         deal(address(usdc), address(minting), 1_000_000e6);
-        deal(address(base), address(arm), 100e18);
+        deal(address(base), address(arm), 1_000e18);
 
         uint256 id = adapter.totalRequests();
-        uint256 grossAssets = _toUSDC(base, 100e18);
+        uint256 grossAssets = _toUSDC(base, 1_000e18);
         uint256 expected =
             grossAssets * (10_000 - adapter.expectedRedeemFeeBps()) / 10_000 - adapter.expectedRedeemGasUSDC();
         uint256 beforeAssets = arm.totalAssets();
         vm.prank(Mainnet.ARM_TALOS_RELAYER);
-        (uint256 requested, uint256 assetsExpected) = arm.requestBaseAssetRedeem(address(base), 100e18);
-        assertEq(requested, 100e18, "requested shares");
+        (uint256 requested, uint256 assetsExpected) = arm.requestBaseAssetRedeem(address(base), 1_000e18);
+        assertEq(requested, 1_000e18, "requested shares");
         assertEq(assetsExpected, expected, "expected USDC");
         assertApproxEqAbs(
             arm.totalAssets(), beforeAssets - (grossAssets - expected), 1, "request recognizes estimated costs"

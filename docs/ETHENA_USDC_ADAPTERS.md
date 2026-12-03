@@ -46,15 +46,15 @@ lowering the expected proportional fee if needed.
 The existing `requestRedeem(shares)` interface calculates and freezes net USDC:
 
 ```solidity
-grossUSDC = usdeAmount / 1e12;
-assetsExpected = grossUSDC * (10_000 - expectedRedeemFeeBps) / 10_000
+assetsExpected = usdeAmount * (10_000 - expectedRedeemFeeBps) / (10_000 * 1e12)
     - expectedRedeemGasUSDC;
 ```
 
 For sUSDe, `usdeAmount` is the actual underlying fixed by the unstaking request,
 in either cooldown mode. Gas is deducted once per request, regardless of its
-size. Requests where estimated costs consume all proceeds revert atomically,
-including any sUSDe unstaking. Updating the settings affects only new requests.
+size. Requests revert atomically, including any sUSDe unstaking, if estimated
+proceeds are zero or below the minimum output accepted at authorization.
+Updating the estimates affects only new requests.
 
 The ARM's existing request interface records this net amount in its pending
 assets, recognizing estimated costs immediately. On claim, it removes the frozen
@@ -65,8 +65,9 @@ change or ARM implementation upgrade is required.
 `maxRedeemFeeBps` bounds the total RFQ discount, including quoted gas costs:
 `10 = 0.1%`, `100 = 1%`. The owner can tune it up to 100. Output checks round down
 to USDC atomic units. Requests worth less than one atomic unit are rejected.
-Small requests may need to be avoided operationally because fixed RFQ gas fees
-can exceed the configured discount limit.
+With the deployment estimates, 1,000 USDe meets the limit: 1 USDC of gas
+is 10 bps. A later RFQ can still fall below the authorization minimum if actual
+costs exceed the estimates.
 
 If an RFQ expires or is rejected, call `cancelOrder(requestId, expectedOrderHash)` before authorizing
 its replacement with a fresh nonce and RFQ ID. Cancellation revokes the old
@@ -119,7 +120,9 @@ pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
 
 - **Request:** checks inventory and liquidity thresholds, then calls the existing
   `requestBaseAssetRedeem(base, shares)`. The adapter calculates net expected USDC
-  from its configured fee and gas estimates; no pre-request RFQ is required. `--min-amount` (default 100) and `--threshold-amount`
+  from its configured fee and gas estimates. The task simulates the request
+  before sending and skips automatically sized requests rejected by those checks.
+  `--min-amount` (default 100) and `--threshold-amount`
   (default 1000) are in base-token units; USDe/sUSDe amounts have 18 decimals and
   available USDC liquidity has 6. sUSDe selects its current cooldown mode on-chain.
 - **Settlement:** releases matured sUSDe cooldowns, gets a USDC/USDe RFQ for each
