@@ -601,19 +601,16 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
                 susde.setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
                 susde.mint(address(arm), shares);
             }
-            adapter.setExpectedRedeemCosts(10, 99.9e6);
+            adapter.setExpectedRedeemCosts(0, 1e6);
             uint256 id = adapter.totalRequests();
             uint256 beforeAssets = arm.totalAssets();
-            for (uint256 i; i < 2; ++i) {
-                vm.expectRevert("Adapter: costs exceed assets");
-                arm.requestBaseAssetRedeem(base, shares);
-                assertEq(adapter.totalRequests(), id);
-                assertEq(arm.totalAssets(), beforeAssets);
-                assertEq(usde.balanceOf(address(adapter)), 0);
-                (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(base);
-                assertEq(pending, 0);
-                adapter.setExpectedRedeemCosts(10, type(uint256).max);
-            }
+            vm.expectRevert("Adapter: costs exceed assets");
+            arm.requestBaseAssetRedeem(base, shares / 100);
+            assertEq(adapter.totalRequests(), id);
+            assertEq(arm.totalAssets(), beforeAssets);
+            assertEq(usde.balanceOf(address(adapter)), 0);
+            (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(base);
+            assertEq(pending, 0);
             // The 10 bps cap permits exactly 0.1 USDC of costs on 100 USDe.
             adapter.setExpectedRedeemCosts(5, 0.05e6 + 1);
             vm.expectRevert("Adapter: expected costs exceed fee cap");
@@ -648,13 +645,20 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         usdeAdapter.setExpectedRedeemCosts(0, 0);
         usdeAdapter.setOperator(stranger);
         vm.prank(stranger);
+        usdeAdapter.setExpectedRedeemCosts(5, 10e6);
+        vm.prank(stranger);
+        vm.expectRevert("Adapter: expected gas too high");
+        usdeAdapter.setExpectedRedeemCosts(0, 10e6 + 1);
+        assertEq(usdeAdapter.expectedRedeemFeeBps(), 5);
+        assertEq(usdeAdapter.expectedRedeemGasUSDC(), 10e6);
+        vm.prank(stranger);
         usdeAdapter.setExpectedRedeemCosts(0, 0);
         assertEq(usdeAdapter.expectedRedeemFeeBps(), 0);
         assertEq(usdeAdapter.expectedRedeemGasUSDC(), 0);
         usdeAdapter.setMaxRedeemFee(0);
     }
 
-    function test_ExpectedCosts_InitializationRejectsFeeAboveMaximum() public {
+    function test_ExpectedCosts_InitializationRejectsCostsAboveMaximum() public {
         Proxy proxy = new Proxy();
         USDeAssetAdapter implementation =
             new USDeAssetAdapter(address(arm), address(usde), address(usdc), address(minting));
@@ -664,6 +668,12 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
             address(implementation),
             address(this),
             abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (address(this), 10, 11, 0))
+        );
+        vm.expectRevert();
+        proxy.initialize(
+            address(implementation),
+            address(this),
+            abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (address(this), 10, 0, 10e6 + 1))
         );
     }
 

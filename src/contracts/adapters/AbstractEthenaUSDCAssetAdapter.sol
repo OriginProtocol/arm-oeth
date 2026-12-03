@@ -14,6 +14,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     using SafeERC20 for OZERC20;
 
     uint256 internal constant USDE_SCALE = 1e12;
+    uint256 internal constant MAX_EXPECTED_REDEEM_GAS_USDC = 10e6;
     address public immutable arm;
     IERC20 public immutable usde;
     IERC20 public immutable usdc;
@@ -67,7 +68,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     /// @param _operator Operator that approves RFQs and claims sUSDe cooldowns.
     /// @param _maxRedeemFeeBps Maximum RFQ discount, e.g. 10 = 0.1%, 100 = 1%.
     /// @param _expectedRedeemFeeBps Expected proportional fee, e.g. 5 = 0.05%.
-    /// @param _expectedRedeemGasUSDC Expected fixed gas deduction, e.g. 1e6 = 1 USDC.
+    /// @param _expectedRedeemGasUSDC Expected fixed gas deduction, e.g. 1e6 = 1 USDC, capped at 10e6 = 10 USDC.
     function initialize(
         address _operator,
         uint256 _maxRedeemFeeBps,
@@ -94,13 +95,14 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
     /// @notice Set estimates used only to value new requests; existing requests retain their original estimates.
     /// @param feeBps Expected proportional fee, e.g. 5 = 0.05%, bounded by maxRedeemFeeBps.
-    /// @param gasUSDC Expected fixed deduction per request, e.g. 1e6 = 1 USDC, 700_000 = 0.70 USDC.
+    /// @param gasUSDC Expected fixed deduction per request, e.g. 700_000 = 0.70 USDC, capped at 10e6 = 10 USDC.
     function setExpectedRedeemCosts(uint256 feeBps, uint256 gasUSDC) external onlyOperatorOrOwner {
         _setExpectedRedeemCosts(feeBps, gasUSDC);
     }
 
     function _setExpectedRedeemCosts(uint256 feeBps, uint256 gasUSDC) internal {
         require(feeBps <= maxRedeemFeeBps, "Adapter: expected fee too high");
+        require(gasUSDC <= MAX_EXPECTED_REDEEM_GAS_USDC, "Adapter: expected gas too high");
         expectedRedeemFeeBps = feeBps;
         expectedRedeemGasUSDC = gasUSDC;
         emit ExpectedRedeemCostsUpdated(feeBps, gasUSDC);
