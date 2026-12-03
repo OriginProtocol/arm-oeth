@@ -176,9 +176,9 @@ git add build/deployments-1.json
 git commit -m "Add deployment: 017_UpgradeLidoARM"
 ```
 
-### Direct Morpho Blue markets (deployment 044)
+### Direct Morpho Blue markets (deployment 046)
 
-`044_DeployUSDCMorphoBlueMarketsScript` deploys five proxies, each with its own implementation
+`046_DeployUSDCMorphoBlueMarketsScript` deploys five proxies, each with its own implementation
 and immutable Morpho market parameters. Broadcasting deploys the wrappers; registering them is
 a separate 5/8 multisig action. The deployment's `_fork()` simulates this registration for testing.
 

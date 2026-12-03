@@ -8,8 +8,8 @@ import {MorphoBlueMarket, MorphoMarketId} from "contracts/markets/MorphoBlueMark
 import {Proxy} from "contracts/Proxy.sol";
 import {Mainnet} from "contracts/utils/Addresses.sol";
 import {
-    $044_DeployUSDCMorphoBlueMarketsScript
-} from "script/deploy/mainnet/044_DeployUSDCMorphoBlueMarketsScript.s.sol";
+    $046_DeployUSDCMorphoBlueMarketsScript
+} from "script/deploy/mainnet/046_DeployUSDCMorphoBlueMarketsScript.s.sol";
 
 contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
     MultiAssetARM internal arm;
@@ -57,7 +57,7 @@ contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
     function test_registrationCanBeReplayed() external {
         address activeMarketBefore = arm.activeMarket();
         // DeployManager replays _fork() while the manual multisig action is pending.
-        $044_DeployUSDCMorphoBlueMarketsScript deployment = new $044_DeployUSDCMorphoBlueMarketsScript();
+        $046_DeployUSDCMorphoBlueMarketsScript deployment = new $046_DeployUSDCMorphoBlueMarketsScript();
         deployment.runFork();
         vm.prank(arm.owner());
         arm.removeMarket(address(markets[1]));

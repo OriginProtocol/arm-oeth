@@ -18,7 +18,7 @@ import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s
 ///      addresses recorded by this script. Registration in _fork() only simulates that Safe action.
 /// @dev The two cbBTC markets use the same collateral, loan token, IRM, and LLTV but distinct
 ///      oracle addresses. Expected market IDs are asserted before deployment.
-contract $044_DeployUSDCMorphoBlueMarketsScript is AbstractDeployScript("044_DeployUSDCMorphoBlueMarketsScript") {
+contract $046_DeployUSDCMorphoBlueMarketsScript is AbstractDeployScript("046_DeployUSDCMorphoBlueMarketsScript") {
     address internal constant OWNER = Mainnet.MULTISIG_5_OF_8;
     address internal constant HARVESTER = Mainnet.BUYBACK_OPERATOR;
 
