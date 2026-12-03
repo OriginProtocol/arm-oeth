@@ -52,6 +52,7 @@ const BASE_ALIASES = {
   EETH: "EETH",
   WEETH: "WEETH",
   SUSDE: "SUSDE",
+  USDE: "USDE",
   PYUSD: "PYUSD",
   USDG: "USDG",
   OETH: "OETH",
