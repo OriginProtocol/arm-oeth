@@ -36,9 +36,32 @@ A zero-day sUSDe withdrawal removes the staking delay. USDC settlement still
 requires an RFQ and execution by Ethena's relayer. The ARM LP claim delay is
 independent of this protocol redemption flow.
 
-The original expected USDC amount is frozen at request time, before RFQ fees.
-On claim, the ARM removes that expected value from its pending assets and
-receives the actual USDC output. The difference reduces `totalAssets()`.
+Each adapter stores `expectedRedeemFeeBps` and `expectedRedeemGasUSDC`. The
+owner or operator can update both atomically with
+`setExpectedRedeemCosts(feeBps, gasUSDC)`. For example, `5` means 5 bps (0.05%)
+and `700_000` means 0.70 USDC of fixed gas costs per request. The proportional
+estimate cannot exceed `maxRedeemFeeBps`; lowering that maximum first requires
+lowering the expected proportional fee if needed.
+
+The existing `requestRedeem(shares)` interface calculates and freezes net USDC:
+
+```solidity
+grossUSDC = usdeAmount / 1e12;
+assetsExpected = grossUSDC * (10_000 - expectedRedeemFeeBps) / 10_000
+    - expectedRedeemGasUSDC;
+```
+
+For sUSDe, `usdeAmount` is the actual underlying fixed by the unstaking request,
+in either cooldown mode. Gas is deducted once per request, regardless of its
+size. Requests where estimated costs consume all proceeds revert atomically,
+including any sUSDe unstaking. Updating the settings affects only new requests.
+
+The ARM's existing request interface records this net amount in its pending
+assets, recognizing estimated costs immediately. On claim, it removes the frozen
+estimate and receives actual USDC; any difference increases or reduces
+`totalAssets()`. Settlement alone does not update the estimate, so a changed RFQ
+can still leave NAV temporarily inaccurate until ARM claim. No AbstractARM
+change or ARM implementation upgrade is required.
 `maxRedeemFeeBps` bounds the total RFQ discount, including quoted gas costs:
 `10 = 0.1%`, `100 = 1%`. The owner can tune it up to 100. Output checks round down
 to USDC atomic units. Requests worth less than one atomic unit are rejected.
@@ -55,7 +78,9 @@ successful settlement. Donated USDC cannot make an unexecuted order claimable.
 
 `045_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies and implementations
 bound to the existing USDC ARM. Their owner is the current USDC ARM owner; their
-operator is Talos. It initializes a 10 bps maximum RFQ discount. Its `_fork()`
+operator is Talos. It initializes a 10 bps maximum RFQ discount, a 0 bps expected
+proportional fee and a fixed 1 USDC gas estimate per request. These are tunable
+estimates and limits, not a statement of Ethena's actual fees. Its `_fork()`
 path rehearses the owner's `addBaseAsset` transactions, with parity cross prices
 and both swap limits at zero. On mainnet those registration transactions must
 be submitted by the ARM owner separately.
@@ -90,8 +115,9 @@ pnpm hardhat settleUSDCEthenaWithdraw --network mainnet
 pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
 ```
 
-- **Request:** checks inventory and liquidity thresholds, then calls
-  `requestBaseAssetRedeem`. `--min-amount` (default 100) and `--threshold-amount`
+- **Request:** checks inventory and liquidity thresholds, then calls the existing
+  `requestBaseAssetRedeem(base, shares)`. The adapter calculates net expected USDC
+  from its configured fee and gas estimates; no pre-request RFQ is required. `--min-amount` (default 100) and `--threshold-amount`
   (default 1000) are in base-token units; USDe/sUSDe amounts have 18 decimals and
   available USDC liquidity has 6. sUSDe selects its current cooldown mode on-chain.
 - **Settlement:** releases matured sUSDe cooldowns, gets a USDC/USDe RFQ for each
@@ -133,8 +159,10 @@ tranche mode must be enabled explicitly in the relevant schedules.
 The unit suite uses a real USDC `MultiAssetARM` with both adapters, including
 1,000-run randomized USDe accounting coverage. It exercises both cooldown modes,
 mode changes, isolated native cooldowns, FIFO and batch claims, fixed request
-valuations, RFQ fee losses, authorization validation, cancellation, replay and
-nonce-alias rejection, and access control.
+valuations, fixed gas deductions across request sizes, configuration changes,
+positive and negative claim reconciliation, requests too small to cover costs,
+RFQ fee losses, authorization validation, cancellation, replay and nonce-alias
+rejection, and access control.
 
 The fork suite pins mainnet block `26,531,928` and executes against the deployed
 USDe, sUSDe and Ethena mint/redeem contracts. It impersonates the Ethena admin to

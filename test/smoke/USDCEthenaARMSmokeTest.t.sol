@@ -62,6 +62,8 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         assertEq(adapter.owner(), arm.owner(), "adapter owner");
         assertEq(adapter.operator(), Mainnet.ARM_TALOS_RELAYER, "adapter operator");
         assertEq(adapter.maxRedeemFeeBps(), 10, "initial maximum RFQ discount");
+        assertEq(adapter.expectedRedeemFeeBps(), 0, "initial expected proportional fee");
+        assertEq(adapter.expectedRedeemGasUSDC(), 1e6, "initial expected gas USDC");
         assertEq(
             Proxy(payable(address(adapter))).implementation(), resolver.resolve(implementationName), "implementation"
         );
@@ -192,13 +194,17 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         deal(address(base), address(arm), 100e18);
 
         uint256 id = adapter.totalRequests();
-        uint256 expected = _toUSDC(base, 100e18);
+        uint256 grossAssets = _toUSDC(base, 100e18);
+        uint256 expected =
+            grossAssets * (10_000 - adapter.expectedRedeemFeeBps()) / 10_000 - adapter.expectedRedeemGasUSDC();
         uint256 beforeAssets = arm.totalAssets();
         vm.prank(Mainnet.ARM_TALOS_RELAYER);
         (uint256 requested, uint256 assetsExpected) = arm.requestBaseAssetRedeem(address(base), 100e18);
         assertEq(requested, 100e18, "requested shares");
         assertEq(assetsExpected, expected, "expected USDC");
-        assertEq(arm.totalAssets(), beforeAssets, "request preserves NAV");
+        assertApproxEqAbs(
+            arm.totalAssets(), beforeAssets - (grossAssets - expected), 1, "request recognizes estimated costs"
+        );
         assertEq(_pending(base), expected, "pending assets after request");
         assertEq(base.balanceOf(address(arm)), 0, "base removed from ARM");
 
@@ -245,7 +251,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         assertEq(originalExpected, expected, "frozen expected USDC");
         assertEq(received, order.collateral_amount, "quoted USDC received");
         assertEq(usdc.balanceOf(address(arm)), beforeUSDC + received, "USDC returned to ARM");
-        assertEq(arm.totalAssets(), beforeAssets - (expected - received), "RFQ fee loss");
+        assertEq(arm.totalAssets(), beforeAssets + received - expected, "actual RFQ reconciles estimate");
         assertEq(_pending(base), 0, "pending assets cleared");
         assertEq(adapter.nextPendingIndex(), id + 1, "FIFO advanced");
         (uint256 remaining,,,,,,) = adapter.requests(id);

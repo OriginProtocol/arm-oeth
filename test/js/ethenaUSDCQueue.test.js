@@ -202,6 +202,9 @@ test("RFQ uses the entire USDe request, preserves 18/6 decimal amounts and exact
 
 test("request amounts use 18-decimal shares and liquidity thresholds use 6-decimal USDC", async () => {
   const { ctx, calls } = fixture();
+  ctx.api.quote = async () => {
+    throw new Error("Requests must not need an RFQ");
+  };
   ctx.arm.requestBaseAssetRedeem = async (base, shares) => {
     calls.push({ requested: shares, base });
     return { name: "request" };
