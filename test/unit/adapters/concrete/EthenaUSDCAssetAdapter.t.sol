@@ -520,6 +520,43 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(usde.balanceOf(address(arm)), 1e12 - 1);
     }
 
+    function test_RoundsRFQAmountAndReturnsRemainder_AllModes() public {
+        uint256 underlying = 1_000.123459e18;
+        uint128 rounded = 1_000.12345e18;
+        uint256 remainder = underlying - rounded;
+        for (uint256 mode; mode < 3; ++mode) {
+            AbstractEthenaUSDCAssetAdapter adapter =
+                mode == 0 ? AbstractEthenaUSDCAssetAdapter(address(usdeAdapter)) : susdeAdapter;
+            address base = mode == 0 ? address(usde) : address(susde);
+            uint256 shares = mode == 0 ? underlying : susde.convertToShares(underlying);
+            if (mode == 0) {
+                usde.mint(address(arm), shares);
+            } else {
+                susde.setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
+                susde.mint(address(arm), shares);
+            }
+            uint256 beforeUSDe = usde.balanceOf(address(arm));
+            uint256 id = adapter.totalRequests();
+            (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(base, shares);
+            assertEq(requested, mode == 0 ? rounded : shares);
+            assertEq(expected, rounded / 1e12);
+            (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
+            assertEq(queuedShares, requested);
+            assertEq(queuedAmount, rounded);
+            if (mode == 2) {
+                assertEq(usde.balanceOf(address(arm)), beforeUSDe);
+                assertEq(usde.balanceOf(address(adapter)), 0);
+                vm.warp(block.timestamp + 1 days);
+                susdeAdapter.claimUnstake(id);
+            }
+            assertEq(usde.balanceOf(address(arm)), (mode == 0 ? beforeUSDe - underlying : beforeUSDe) + remainder);
+            assertEq(usde.balanceOf(address(adapter)), rounded);
+            _settle(adapter, id, rounded, uint128(expected));
+            arm.claimBaseAssetRedeem(base, requested);
+            assertEq(usde.balanceOf(address(adapter)), 0);
+        }
+    }
+
     function test_ExpectedCosts_NetValuationAndClaimDifferences_AllModes() public {
         for (uint256 mode; mode < 3; ++mode) {
             AbstractEthenaUSDCAssetAdapter adapter =
@@ -680,7 +717,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
     function testFuzz_ExpectedCosts_Accounting(uint128 amount, uint16 expectedFee, uint64 gasCost, uint16 actualFee)
         public
     {
-        amount = uint128(bound(amount, 1e12, 1_000e18));
+        amount = uint128(bound(amount, 1, 1_000e6) * 1e12);
         expectedFee = uint16(bound(expectedFee, 0, 10));
         actualFee = uint16(bound(actualFee, 0, 10));
         uint256 gross = uint256(amount) / 1e12;
@@ -706,13 +743,13 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         amount = uint128(bound(amount, 1e12, 1_000e18));
         feeBps = uint16(bound(feeBps, 0, 10));
         usde.mint(address(arm), amount);
-        uint256 expected = uint256(amount) / 1e12;
-        uint128 received = uint128(uint256(amount) * (10_000 - feeBps) / (10_000 * 1e12));
-        vm.assume(received > 0);
         uint256 beforeAssets = arm.totalAssets();
-        arm.requestBaseAssetRedeem(address(usde), amount);
-        _settle(usdeAdapter, 0, amount, received);
-        arm.claimBaseAssetRedeem(address(usde), amount);
-        assertEq(arm.totalAssets(), beforeAssets - (expected - received));
+        (uint256 requested,) = arm.requestBaseAssetRedeem(address(usde), amount);
+        uint128 received = uint128(requested * (10_000 - feeBps) / (10_000 * 1e12));
+        vm.assume(received > 0);
+        assertEq(usde.balanceOf(address(arm)), amount - requested);
+        _settle(usdeAdapter, 0, uint128(requested), received);
+        arm.claimBaseAssetRedeem(address(usde), requested);
+        assertEq(arm.totalAssets(), beforeAssets - amount / 1e12 + (amount - requested) / 1e12 + received);
     }
 }

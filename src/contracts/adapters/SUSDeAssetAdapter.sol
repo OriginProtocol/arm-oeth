@@ -12,6 +12,7 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     using SafeERC20 for OZERC20;
 
     IStakedUSDe public immutable susde;
+    mapping(uint256 requestId => uint256 usdeAmount) private unstakeRemainders;
 
     constructor(address _arm, address _usde, address _usdc, address _minting, address _susde)
         AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting)
@@ -36,14 +37,19 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
             OZERC20(address(susde)).safeTransferFrom(arm, address(this), shares);
             uint256 beforeBalance = usde.balanceOf(address(this));
             susde.redeem(shares, address(this), address(this));
-            return _queue(shares, usde.balanceOf(address(this)) - beforeBalance, address(0));
+            uint256 received = usde.balanceOf(address(this)) - beforeBalance;
+            uint256 rounded = _roundRFQAmount(received);
+            if (received > rounded) OZERC20(address(usde)).safeTransfer(arm, received - rounded);
+            return _queue(shares, rounded, address(0));
         }
 
         // Each request has an isolated cooldown: later requests cannot reset earlier withdrawal times.
         EthenaUnstaker unstaker = new EthenaUnstaker(address(this), susde);
         OZERC20(address(susde)).safeTransferFrom(arm, address(unstaker), shares);
         uint256 amount = unstaker.requestUnstake(shares);
-        return _queue(shares, amount, address(unstaker));
+        uint256 roundedAmount = _roundRFQAmount(amount);
+        if (amount > roundedAmount) unstakeRemainders[totalRequests] = amount - roundedAmount;
+        return _queue(shares, roundedAmount, address(unstaker));
     }
 
     /// @notice Release a matured native cooldown to this adapter before requesting an Ethena RFQ.
@@ -55,6 +61,13 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
         request.unstaker = address(0);
         uint256 beforeBalance = usde.balanceOf(address(this));
         EthenaUnstaker(unstaker).claimUnstake();
-        require(usde.balanceOf(address(this)) - beforeBalance == request.usdeAmount, "Adapter: unstake mismatch");
+        uint256 remainder = unstakeRemainders[requestId];
+        require(
+            usde.balanceOf(address(this)) - beforeBalance == request.usdeAmount + remainder, "Adapter: unstake mismatch"
+        );
+        if (remainder > 0) {
+            delete unstakeRemainders[requestId];
+            OZERC20(address(usde)).safeTransfer(arm, remainder);
+        }
     }
 }

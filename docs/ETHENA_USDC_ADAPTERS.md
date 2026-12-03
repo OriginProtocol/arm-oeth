@@ -51,9 +51,13 @@ assetsExpected = usdeAmount * (10_000 - expectedRedeemFeeBps) / (10_000 * 1e12)
     - expectedRedeemGasUSDC;
 ```
 
-For sUSDe, `usdeAmount` is the actual underlying fixed by the unstaking request,
-in either cooldown mode. Gas is deducted once per request, regardless of its
-size. Requests revert atomically, including any sUSDe unstaking, if estimated
+The adapters round the RFQ amount down to nine significant digits to match
+Ethena's live RFQ amounts. For example, 1,000.123459 USDe is queued as
+1,000.12345 USDe. A USDe request transfers and queues only the rounded amount,
+leaving the remainder in the ARM. An sUSDe request redeems all requested shares,
+queues the rounded underlying USDe amount, and returns the remainder to the ARM
+when it receives the USDe. For a native cooldown this happens at `claimUnstake`.
+Gas is deducted once per request. Requests revert atomically if estimated
 proceeds are zero or below the minimum output accepted at authorization.
 Updating the estimates affects only new requests.
 
