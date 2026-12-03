@@ -1,0 +1,519 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { Interface, ZeroAddress, ZeroHash, keccak256 } = require("ethers");
+const { mainnet } = require("../../src/js/utils/addresses");
+const {
+  ADAPTER_ABI,
+  buildOrder,
+  createEthenaClient,
+  recoverOrder,
+} = require("../../src/js/utils/ethenaUSDC");
+const {
+  settleRequest,
+  claimReadyRequests,
+  requestForContext,
+} = require("../../src/js/tasks/ethenaUSDCQueue");
+const {
+  usdcWithdrawBases,
+  usdcWithdrawalProtocol,
+} = require("../../src/js/tasks/usdcQueue");
+
+const address = "0x0000000000000000000000000000000000000123";
+const unstaker = "0x0000000000000000000000000000000000000456";
+const iface = new Interface(ADAPTER_ABI);
+const hashOrder = (order) =>
+  keccak256(iface.encodeFunctionData("authorizeOrder", [0, order]));
+const quote = () => ({
+  rfq_id: "RFQ-TEST",
+  side: "REDEEM",
+  pair: "USDC/USDe",
+  collateral_asset_address: mainnet.USDC,
+  usde_address: mainnet.USDe,
+  minting_contract_address: mainnet.ethenaMinting,
+  collateral_amount: "99900000",
+  usde_amount: "100000000000000000000",
+});
+const request = (overrides = {}) => ({
+  shares: 80n * 10n ** 18n,
+  assetsExpected: 100_000_000n,
+  usdeAmount: 100n * 10n ** 18n,
+  unstaker: ZeroAddress,
+  orderHash: ZeroHash,
+  nonce: 0n,
+  usdcAmount: 0n,
+  ...overrides,
+});
+
+const fixture = () => {
+  const calls = [];
+  const requests = [request()];
+  const executed = new Set();
+  const reserved = new Set();
+  const transactions = new Map();
+  const logs = [];
+  let timestamp = 1000;
+  let status = "not_found";
+  let quoteNumber = 0;
+  const tx = (name) => {
+    calls.push(name);
+    return { name };
+  };
+  const adapter = {
+    getAddress: async () => address,
+    asset: async () => mainnet.USDC,
+    usde: async () => mainnet.USDe,
+    maxRedeemFeeBps: async () => 10n,
+    reservedNonces: async (nonce) => reserved.has(nonce),
+    requests: async (id) => requests[Number(id)],
+    nextPendingIndex: async () => 0n,
+    totalRequests: async () => BigInt(requests.length),
+    orderExecuted: async (id) => executed.has(Number(id)),
+    claimUnstake: async (id) => {
+      requests[Number(id)].unstaker = ZeroAddress;
+      return tx("claimUnstake");
+    },
+    cancelOrder: async (id) => {
+      requests[Number(id)].orderHash = ZeroHash;
+      return tx("cancelOrder");
+    },
+    authorizeOrder: Object.assign(
+      async (id, order) => {
+        const hash = hashOrder(order);
+        requests[Number(id)] = {
+          ...requests[Number(id)],
+          orderHash: hash,
+          nonce: order.nonce,
+          usdcAmount: order.collateral_amount,
+        };
+        reserved.add(order.nonce);
+        const transactionHash = `tx-${transactions.size}`;
+        transactions.set(transactionHash, {
+          to: address,
+          data: iface.encodeFunctionData("authorizeOrder", [id, order]),
+        });
+        const event = iface.encodeEventLog(iface.getEvent("OrderAuthorized"), [
+          id,
+          hash,
+          order.nonce,
+          order.collateral_amount,
+        ]);
+        logs.push({ ...event, transactionHash });
+        return tx("authorizeOrder");
+      },
+      { staticCall: async () => calls.push("simulateAuthorization") },
+    ),
+  };
+  const ctx = {
+    adapter,
+    minting: {
+      getAddress: async () => mainnet.ethenaMinting,
+      hashOrder: async (order) => hashOrder(order),
+      verifyNonce: async () => [0n, 0n, 0n],
+    },
+    susde: { cooldowns: async () => ({ cooldownEnd: 2000n }) },
+    arm: {
+      claimBaseAssetRedeem: async (base, shares) => {
+        calls.push({ claim: shares, base });
+        return tx("claimBaseAssetRedeem");
+      },
+    },
+    baseAddress: mainnet.sUSDe,
+    provider: {
+      getBlock: async () => ({ timestamp }),
+      getBlockNumber: async () => 100,
+      getLogs: async ({ topics }) =>
+        logs.filter((entry) =>
+          entry.topics.every((topic, i) => !topics[i] || topic === topics[i]),
+        ),
+      getTransaction: async (hash) => transactions.get(hash),
+    },
+    api: {
+      quote: async (benefactor, amount) => {
+        calls.push({ quote: amount, benefactor });
+        return { ...quote(), rfq_id: `RFQ-${++quoteNumber}` };
+      },
+      status: async () => status,
+      submit: async (order) => {
+        calls.push({ submitted: order });
+        return { tx: "ethena-tx" };
+      },
+    },
+    confirm: async (transaction) => calls.push(`confirmed:${transaction.name}`),
+    log: () => {},
+  };
+  return {
+    ctx,
+    calls,
+    requests,
+    executed,
+    logs,
+    setTime: (value) => {
+      timestamp = value;
+    },
+    setStatus: (value) => {
+      status = value;
+    },
+  };
+};
+
+test("USDC routing distinguishes Paxos and both Ethena bases and discovers registrations", async () => {
+  assert.equal(usdcWithdrawalProtocol("USDE"), "ethena");
+  assert.equal(usdcWithdrawalProtocol("SUSDE"), "ethena");
+  assert.equal(usdcWithdrawalProtocol("PYUSD"), "paxos");
+  assert.equal(usdcWithdrawalProtocol("USDG"), "paxos");
+  assert.throws(() => usdcWithdrawalProtocol("STETH"), /Unsupported/);
+  const arm = {
+    getBaseAssets: async () => [mainnet.PYUSD, mainnet.USDe, mainnet.sUSDe],
+  };
+  assert.deepEqual(await usdcWithdrawBases({ arm }), [
+    "PYUSD",
+    "USDE",
+    "SUSDE",
+  ]);
+  assert.deepEqual(await usdcWithdrawBases({ arm, ethenaOnly: true }), [
+    "USDE",
+    "SUSDE",
+  ]);
+  assert.deepEqual(
+    await usdcWithdrawBases({ arm, bases: " usde, SUSDE,USDE" }),
+    ["USDE", "SUSDE"],
+  );
+  await assert.rejects(
+    usdcWithdrawBases({ arm, bases: "PYUSD", ethenaOnly: true }),
+    /Unsupported/,
+  );
+});
+
+test("RFQ uses the entire USDe request, preserves 18/6 decimal amounts and exact adapter addresses", async () => {
+  const { ctx } = fixture();
+  const order = await buildOrder({
+    ...ctx,
+    quote: quote(),
+    amount: 100n * 10n ** 18n,
+    timestamp: 1000,
+  });
+  assert.equal(order.usde_amount, 100n * 10n ** 18n);
+  assert.equal(order.collateral_amount, 99_900_000n);
+  assert.equal(order.benefactor, address);
+  assert.equal(order.beneficiary, address);
+  assert.equal(order.expiry, 1120);
+  assert(order.nonce > 0n && order.nonce <= BigInt(Number.MAX_SAFE_INTEGER));
+});
+
+test("request amounts use 18-decimal shares and liquidity thresholds use 6-decimal USDC", async () => {
+  const { ctx, calls } = fixture();
+  ctx.arm.requestBaseAssetRedeem = async (base, shares) => {
+    calls.push({ requested: shares, base });
+    return { name: "request" };
+  };
+  await requestForContext(ctx, { amount: "123.456789012345678901" });
+  assert.equal(
+    calls.find((call) => call.requested).requested,
+    123456789012345678901n,
+  );
+  calls.length = 0;
+  await requestForContext(
+    ctx,
+    { minAmount: "100", thresholdAmount: 1000 },
+    async (options) => {
+      assert.equal(options.decimals, 18);
+      assert.equal(options.liquidityDecimals, 6);
+      return 200n * 10n ** 18n;
+    },
+  );
+  assert.equal(
+    calls.find((call) => call.requested).requested,
+    200n * 10n ** 18n,
+  );
+  calls.length = 0;
+  await requestForContext(ctx, {}, async () => 0n);
+  assert.deepEqual(calls, []);
+});
+
+test("unsafe, mismatched or excessive-fee RFQs are rejected before authorization", async () => {
+  const { ctx } = fixture();
+  for (const bad of [
+    { collateral_asset_address: mainnet.USDe },
+    { usde_address: mainnet.USDC },
+    { minting_contract_address: address },
+    { usde_amount: "99000000000000000000" },
+    { collateral_amount: "99000000" },
+    { collateral_amount: 99_900_000 },
+    { collateral_amount: "0" },
+    { side: "MINT" },
+    { pair: "USDT/USDe" },
+  ]) {
+    await assert.rejects(
+      buildOrder({
+        ...ctx,
+        quote: { ...quote(), ...bad },
+        amount: 100n * 10n ** 18n,
+        timestamp: 1000,
+      }),
+    );
+  }
+  ctx.minting.verifyNonce = async () => {
+    throw new Error("Minting unavailable");
+  };
+  await assert.rejects(
+    buildOrder({
+      ...ctx,
+      quote: quote(),
+      amount: 100n * 10n ** 18n,
+      timestamp: 1000,
+    }),
+    /Minting unavailable/,
+  );
+});
+
+test("ready USDe or zero-day sUSDe requests confirm authorization before API submission", async () => {
+  const { ctx, calls } = fixture();
+  await settleRequest(ctx, 0n);
+  assert.equal(calls.includes("claimUnstake"), false);
+  assert(
+    calls.indexOf("confirmed:authorizeOrder") <
+      calls.findIndex((call) => call.submitted),
+  );
+  assert.equal(calls.find((call) => call.quote).quote, 100n * 10n ** 18n);
+});
+
+test("native sUSDe waits for maturity, then confirms unstaking before requesting a quote", async () => {
+  const { ctx, calls, requests, setTime } = fixture();
+  requests[0].unstaker = unstaker;
+  await settleRequest(ctx, 0n);
+  assert.deepEqual(calls, []);
+  setTime(2000);
+  await settleRequest(ctx, 0n);
+  assert(
+    calls.indexOf("confirmed:claimUnstake") <
+      calls.findIndex((call) => call.quote),
+  );
+});
+
+test("an executed order is skipped without API calls or new authorization", async () => {
+  const { ctx, calls, executed } = fixture();
+  executed.add(0);
+  await settleRequest(ctx, 0n);
+  assert.deepEqual(calls, []);
+});
+
+test("restart after ambiguous API submission recovers and resubmits the exact authorized order", async () => {
+  const { ctx, calls } = fixture();
+  const submit = ctx.api.submit;
+  ctx.api.submit = async () => {
+    throw new Error("HTTP timeout");
+  };
+  await assert.rejects(settleRequest(ctx, 0n), /HTTP timeout/);
+  const recovered = await recoverOrder({
+    ...ctx,
+    id: 0n,
+    hash: (await ctx.adapter.requests(0n)).orderHash,
+  });
+  calls.length = 0;
+  ctx.api.submit = submit;
+  await settleRequest(ctx, 0n);
+  assert.equal(calls.includes("authorizeOrder"), false);
+  assert.equal(
+    calls.some((call) => call.quote),
+    false,
+  );
+  assert.equal(
+    hashOrder(calls.find((call) => call.submitted).submitted),
+    hashOrder(recovered),
+  );
+});
+
+for (const status of ["pending", "executed"]) {
+  test(`API ${status} does not trigger replacement or imply an ARM claim`, async () => {
+    const { ctx, calls, setStatus } = fixture();
+    await settleRequest(ctx, 0n);
+    calls.length = 0;
+    setStatus(status);
+    await settleRequest(ctx, 0n);
+    assert.deepEqual(calls, []);
+  });
+}
+
+for (const status of ["expired", "rejected", "reverted"]) {
+  test(`${status} RFQ is revoked before replacement with a fresh RFQ and nonce`, async () => {
+    const { ctx, calls, requests, setTime, setStatus } = fixture();
+    await settleRequest(ctx, 0n);
+    const firstNonce = requests[0].nonce;
+    const firstOrder = calls.find((call) => call.submitted).submitted;
+    if (status === "expired") setTime(1121);
+    else setStatus(status);
+    calls.length = 0;
+    await settleRequest(ctx, 0n);
+    const replacement = calls.find((call) => call.submitted).submitted;
+    assert.notEqual(replacement.nonce, firstNonce);
+    assert.notEqual(replacement.order_id, firstOrder.order_id);
+    assert(
+      calls.indexOf("confirmed:cancelOrder") < calls.indexOf("authorizeOrder"),
+    );
+  });
+}
+
+test("missing authorization history and upstream status failures preserve the active authorization", async () => {
+  const { ctx, calls, logs } = fixture();
+  await settleRequest(ctx, 0n);
+  const saved = [...logs];
+  logs.length = 0;
+  calls.length = 0;
+  await assert.rejects(settleRequest(ctx, 0n), /authorization not found/);
+  assert.deepEqual(calls, []);
+  logs.push(...saved);
+  ctx.api.status = async () => {
+    throw new Error("API unavailable");
+  };
+  await assert.rejects(settleRequest(ctx, 0n), /API unavailable/);
+  assert.deepEqual(calls, []);
+});
+
+test("failed cooldown claim stops before RFQ authorization", async () => {
+  const { ctx, requests, calls, setTime } = fixture();
+  requests[0].unstaker = unstaker;
+  setTime(2000);
+  ctx.adapter.claimUnstake = async () => {
+    throw new Error("unstake reverted");
+  };
+  await assert.rejects(settleRequest(ctx, 0n), /unstake reverted/);
+  assert.deepEqual(calls, []);
+});
+
+test("failed authorization confirmation never submits the RFQ to Ethena", async () => {
+  const { ctx, calls } = fixture();
+  ctx.confirm = async () => {
+    throw new Error("transaction failed");
+  };
+  await assert.rejects(settleRequest(ctx, 0n), /transaction failed/);
+  assert.equal(
+    calls.some((call) => call.submitted),
+    false,
+  );
+});
+
+test("recovery rejects an order whose calldata does not match the active authorization hash", async () => {
+  const { ctx } = fixture();
+  await settleRequest(ctx, 0n);
+  ctx.minting.hashOrder = async () => ZeroHash;
+  await assert.rejects(settleRequest(ctx, 0n), /hash mismatch/);
+});
+
+test("a concurrent replacement is not cancelled by a worker inspecting an older order", async () => {
+  const { ctx, calls, requests } = fixture();
+  await settleRequest(ctx, 0n);
+  calls.length = 0;
+  const read = ctx.adapter.requests;
+  ctx.adapter.requests = async (id) => ({ ...(await read(id)) });
+  ctx.api.status = async () => {
+    requests[0].orderHash = keccak256("0x1234");
+    return "rejected";
+  };
+  await settleRequest(ctx, 0n);
+  assert.deepEqual(calls, []);
+});
+
+test("FIFO claiming stops at the first unsettled request and sums whole shares at a pinned block", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(
+    request({ shares: 90n * 10n ** 18n }),
+    request({ shares: 110n * 10n ** 18n }),
+  );
+  requests[0].usdcAmount = 99_900_000n;
+  executed.add(0);
+  executed.add(2);
+  const read = ctx.adapter.requests;
+  ctx.adapter.requests = async (id, opts) => {
+    assert.deepEqual(opts, { blockTag: 100 });
+    return read(id);
+  };
+  await claimReadyRequests(ctx, { minAmount: 99.9 });
+  assert.equal(calls.find((call) => call.claim).claim, 80n * 10n ** 18n);
+});
+
+test("FIFO head cannot be skipped even if later orders settled", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request({ usdcAmount: 200_000_000n }));
+  executed.add(1);
+  await claimReadyRequests(ctx, { minAmount: 0 });
+  assert.deepEqual(calls, []);
+});
+
+test("claim threshold uses quoted USDC proceeds and bounded batches preserve whole requests", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests[0].usdcAmount = 99_900_000n;
+  executed.add(0);
+  await claimReadyRequests(ctx, { minAmount: 100 });
+  assert.deepEqual(calls, []);
+  requests.push(request({ usdcAmount: 199_800_000n }));
+  executed.add(1);
+  await claimReadyRequests(ctx, { minAmount: 100, maxRequests: 1 });
+  assert.deepEqual(calls, []);
+  await claimReadyRequests(ctx, { minAmount: 100, maxRequests: 2 });
+  assert.equal(calls.find((call) => call.claim).claim, 160n * 10n ** 18n);
+});
+
+test("nonce-reader errors stop claims instead of treating orders as executed", async () => {
+  const { ctx, calls } = fixture();
+  ctx.adapter.orderExecuted = async () => {
+    throw new Error("nonce read failed");
+  };
+  await assert.rejects(claimReadyRequests(ctx), /nonce read failed/);
+  assert.deepEqual(calls, []);
+});
+
+test("API requests use exact amounts, EIP1271 query parameters and safe JSON serialization", async () => {
+  const { ctx } = fixture();
+  const order = await buildOrder({
+    ...ctx,
+    quote: quote(),
+    amount: 100n * 10n ** 18n,
+    timestamp: 1000,
+  });
+  const calls = [];
+  const api = createEthenaClient("https://example.invalid", async (config) => {
+    calls.push(config);
+    return {
+      status: 200,
+      data: config.url === "/rfq" ? quote() : { tx: "0x123" },
+    };
+  });
+  await api.quote(address, order.usde_amount);
+  await api.submit(order);
+  assert.equal(calls[0].params.size, "100.0");
+  assert.deepEqual(calls[1].params, {
+    signature: "0x",
+    signature_type: "EIP1271",
+  });
+  const sent = JSON.parse(calls[1].data);
+  assert.equal(sent.usde_amount, "100000000000000000000");
+  assert.equal(sent.collateral_amount, "99900000");
+  assert.equal(sent.order_type, "REDEEM");
+  assert.equal(BigInt(sent.nonce), order.nonce);
+  await assert.rejects(
+    api.submit({ ...order, nonce: 1n << 63n }),
+    /safe JSON integer/,
+  );
+});
+
+test("API status distinguishes pending, rejected, missing and unexpected outages", async () => {
+  for (const [code, status] of [
+    [200, "executed"],
+    [200, "reverted"],
+    [202, "pending"],
+    [400, "rejected"],
+    [404, "not_found"],
+  ]) {
+    const api = createEthenaClient("https://example.invalid", async () => ({
+      status: code,
+      data: { status },
+    }));
+    assert.equal(await api.status("RFQ-TEST"), status);
+  }
+  const api = createEthenaClient("https://example.invalid", async () => ({
+    status: 503,
+    data: { error: "unavailable" },
+  }));
+  await assert.rejects(api.status("RFQ-TEST"), /503/);
+  await assert.rejects(api.quote(address, 100n), /503/);
+});

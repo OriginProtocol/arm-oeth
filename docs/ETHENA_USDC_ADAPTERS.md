@@ -66,15 +66,57 @@ Before opening swap limits:
   the old Ethena ARM or its adapter does not whitelist these new addresses.
 - Confirm the RFQ fees and minimum order sizes for these addresses, test the
   EIP-1271 API flow, and set appropriate buy discounts and fee limits.
-- Arrange operator execution of the request, cooldown claim, RFQ authorization,
-  API submission and FIFO USDC claim steps above. The existing USDC scheduled
-  withdrawal actions process PYUSD/USDG through Paxos; they do not implement this
-  Ethena flow. Do not pass USDe/sUSDe to the Paxos actions.
+- Configure the USDC request, Ethena settlement and USDC claim actions described
+  below. Their signer must be an operator or owner of the ARM and the adapters.
 
 The legacy Ethena ARM and its adapter are not upgraded by this deployment.
 Draining its positions, stopping its schedules, disabling its swaps and moving
 liquidity into the USDC ARM are separate operational migration steps. New
 requests and orders are isolated from the legacy adapter's storage and queue.
+
+## Talos withdrawal actions
+
+The USDC actions support both Paxos (PYUSD/USDG) and Ethena (USDe/sUSDe). With
+`--bases all` (the default), request and claim actions discover the registered
+base assets on-chain. Explicit base lists remain supported. The settlement
+action discovers only registered Ethena bases. Pricing and the legacy Ethena
+ARM actions are unchanged.
+
+Run these as separate recurring Talos actions, in this order:
+
+```sh
+pnpm hardhat autoRequestUSDCWithdraw --network mainnet --bases USDE,SUSDE
+pnpm hardhat settleUSDCEthenaWithdraw --network mainnet
+pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
+```
+
+- **Request:** checks inventory and liquidity thresholds, then calls
+  `requestBaseAssetRedeem`. `--min-amount` (default 100) and `--threshold-amount`
+  (default 1000) are in base-token units; USDe/sUSDe amounts have 18 decimals and
+  available USDC liquidity has 6. sUSDe selects its current cooldown mode on-chain.
+- **Settlement:** releases matured sUSDe cooldowns, gets a USDC/USDe RFQ for each
+  whole request, validates its addresses, exact amount and fee bound, confirms
+  `authorizeOrder`, then submits that exact order with EIP-1271 to Ethena's API.
+  `--max-requests` defaults to 20 inspected requests per adapter per run;
+  `--order-ttl` defaults to 120 seconds and cannot exceed 900 seconds.
+- **Claim:** sums only whole executed requests in the contiguous FIFO prefix,
+  then claims their shares through the ARM. For Ethena, `--min-amount` (default
+  100) is the quoted USDC proceeds, including RFQ fees. `--max-requests` defaults
+  to 20 per adapter. A later executed request cannot bypass an unsettled head.
+
+Settlement runs recover existing authorized orders from their on-chain events
+and transaction calldata, so they do not require a local order database. They
+leave pending API orders alone, resubmit an unexpired order not found by the API,
+and revoke expired/rejected/reverted orders before obtaining a fresh RFQ and
+nonce. API timeouts or unexpected failures leave the authorization for the next
+run to reconcile. Only on-chain nonce consumption makes an order claimable.
+Recovery searches the last 10,000 blocks in chunks; increase `--lookback-blocks`
+if an authorization predates that window. `ETHENA_API_URL` can override the
+default `https://public.api.ethena.fi` endpoint.
+
+The action tests use a simulated API and do not submit live orders. Production
+activation still requires each adapter's Ethena whitelisting and validation of
+the API flow with Ethena.
 
 ## Verification
 

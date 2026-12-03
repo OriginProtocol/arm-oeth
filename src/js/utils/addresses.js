@@ -33,6 +33,7 @@ addresses.mainnet.OethARM = "0x6bac785889A4127dB0e0CeFEE88E0a9F1Aaf3cC7";
 addresses.mainnet.lidoARM = "0x85B78AcA6Deae198fBF201c82DAF6Ca21942acc6";
 addresses.mainnet.etherfiARM = "0xfB0A3CF9B019BFd8827443d131b235B3E0FC58d2";
 addresses.mainnet.ethenaARM = "0xCEDa2d856238aA0D12f6329de20B9115f07C366d";
+addresses.mainnet.ethenaMinting = "0xe3490297a08d6fC8Da46Edb7B6142E4F461b62D3";
 addresses.mainnet.usdcARM = "0x9E3A7026E5767F2d7Ff5e83b0ed011005f45a170";
 addresses.mainnet.wethARM = "0x68025A4615407993A680102b08a23A61D11C657C";
 
