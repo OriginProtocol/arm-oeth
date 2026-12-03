@@ -8,7 +8,6 @@ Automated Redemption Manager (ARM) by Origin Protocol. Solidity smart contracts 
 
 **ARM Contracts:**
 - **LidoARM** - stETH/WETH on Ethereum
-- **EtherFiARM** - eETH/WETH on Ethereum
 - **EthenaARM** - sUSDe/USDe on Ethereum
 - **OriginARM** - OS/wS on Sonic, OETH/WETH on Ethereum
 
@@ -46,7 +45,7 @@ Copy `.env.example` to `.env` and set `MAINNET_URL` (Ethereum RPC). Fork tests r
 - Performance fee collection
 - Lending market allocation (deposit excess liquidity, withdraw on demand)
 
-Concrete implementations (`LidoARM.sol`, `EtherFiARM.sol`, `EthenaARM.sol`, `OriginARM.sol`) override `_externalWithdrawQueue()` and implement protocol-specific withdrawal/claim logic.
+Concrete implementations (`LidoARM.sol`, `EthenaARM.sol`, `OriginARM.sol`) implement protocol-specific withdrawal and claim logic.
 
 ### Supporting Contracts
 

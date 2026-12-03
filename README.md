@@ -1,12 +1,11 @@
 # Automated Redemption Manager (ARM)
 
-There are currently five ARM contracts:
+ARM implementations in this repository include:
 
 1. [Lido ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/steth-arm) on Ethereum with stETH as the base asset and WETH as the liquidity asset.
-2. [EtherFi ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/eeth-arm) on Ethereum with eETH as the base asset and WETH as the liquidity asset.
-3. [Ethena ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/susde-arm) on Ethereum with sUSDe as the base asset and USDe as the liquidity asset.
-4. USDC ARM on Ethereum with PYUSD and USDG as base assets and USDC as the liquidity asset.
-5. [OS ARM](https://docs.originprotocol.com/os-arm) on Sonic with OS as the base asset and wS as the liquidity asset.
+2. [Ethena ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/susde-arm) on Ethereum with sUSDe as the base asset and USDe as the liquidity asset.
+3. USDC ARM on Ethereum with PYUSD and USDG as base assets and USDC as the liquidity asset.
+4. [OS ARM](https://docs.originprotocol.com/os-arm) on Sonic with OS as the base asset and wS as the liquidity asset.
 
 ## Deployed Contracts
 
