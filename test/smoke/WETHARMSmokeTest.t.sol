@@ -2,7 +2,7 @@
 pragma solidity ^0.8.36;
 
 import {AbstractSmokeTest} from "./AbstractSmokeTest.sol";
-import {$045_UpgradeARMsPauseRolesScript} from "script/deploy/mainnet/045_UpgradeARMsPauseRolesScript.s.sol";
+import {$044_UpgradeARMsPauseRolesScript} from "script/deploy/mainnet/044_UpgradeARMsPauseRolesScript.s.sol";
 
 import {AbstractARM} from "contracts/AbstractARM.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
@@ -102,7 +102,7 @@ contract Fork_WETHARM_Smoke_Test is AbstractSmokeTest {
 
     /// @notice Pending metadata can cause an already-executed proposal to be replayed.
     function test_PauseRolesUpgradeReplay() external {
-        $045_UpgradeARMsPauseRolesScript upgradeScript = new $045_UpgradeARMsPauseRolesScript();
+        $044_UpgradeARMsPauseRolesScript upgradeScript = new $044_UpgradeARMsPauseRolesScript();
         upgradeScript.handleGovernanceProposal();
 
         assertEq(Proxy(payable(address(wethARM))).implementation(), resolver.resolve("WETH_ARM_IMPL"));

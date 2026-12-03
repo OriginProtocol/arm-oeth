@@ -30,7 +30,7 @@ import {State} from "script/deploy/helpers/DeploymentTypes.sol";
 ///
 ///      WETH_ARM is Timelock-owned and upgraded through governance. USDC_ARM is owned by the
 ///      5/8 multisig, whose upgrade is simulated in _fork().
-contract $045_UpgradeARMsPauseRolesScript is AbstractDeployScript("045_UpgradeARMsPauseRolesScript") {
+contract $044_UpgradeARMsPauseRolesScript is AbstractDeployScript("044_UpgradeARMsPauseRolesScript") {
     using GovHelper for GovProposal;
 
     MultiAssetARM public wethARMImpl;
