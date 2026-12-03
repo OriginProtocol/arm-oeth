@@ -294,11 +294,12 @@ contract MorphoBlueMarket is Initializable, Ownable {
         merkleDistributor.claim(users, tokens, amounts, proofs);
     }
 
-    /// @notice Collect claimed incentive tokens from this wrapper.
+    /// @notice Transfer the full balance of each specified token from this wrapper.
     /// @dev Only the configured harvester may call this function.
-    ///      Loan-asset rewards are returned to the ARM so they increase ARM assets. Other reward
-    ///      tokens are sent to the harvester for processing.
-    /// @param tokens The incentive tokens to collect.
+    ///      The loan asset (USDC for the USDC ARM) is sent to the ARM; every other token is sent
+    ///      to the harvester. Tokens need not originate from an incentive claim: the harvester can
+    ///      collect any non-loan-asset tokens held by the wrapper, including accidental transfers.
+    /// @param tokens The tokens whose complete balances should be transferred.
     /// @return amounts The amount of each corresponding token transferred.
     function collectRewards(address[] calldata tokens) external returns (uint256[] memory amounts) {
         if (msg.sender != harvester) revert OnlyHarvester();
@@ -311,8 +312,10 @@ contract MorphoBlueMarket is Initializable, Ownable {
         emit CollectedRewards(tokens, amounts);
     }
 
-    /// @notice Set the account authorized to collect MORPHO incentives.
+    /// @notice Set the account authorized to collect tokens held by this wrapper.
     /// @dev Callable only by the proxy owner. The zero address is rejected.
+    ///      collectRewards sends the loan asset (USDC for the USDC ARM) to the ARM and every other
+    ///      token to the harvester, including tokens accidentally transferred to the wrapper.
     /// @param _harvester The new reward harvester.
     function setHarvester(address _harvester) external onlyOwner {
         _setHarvester(_harvester);
