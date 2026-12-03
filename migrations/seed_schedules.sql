@@ -13,6 +13,7 @@ WHERE product = 'arm-oeth'
     'mainnet_collect_usd_fees',
     'mainnet_allocate_usd',
     'mainnet_set_prices_usd',
+    'mainnet_set_prices_usdc',
     'mainnet_set_prices_weth',
     'mainnet_auto_request_etherfi_withdraw',
     'mainnet_pause_usd',
@@ -42,7 +43,8 @@ INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, not
 ('arm-oeth', 'mainnet_set_prices_lido',              'cd /app && pnpm hardhat setPricesLido --network mainnet',                   '*/30 * * * *',          'UTC', false, NULL),
 ('arm-oeth', 'mainnet_set_prices_etherfi',           'cd /app && pnpm hardhat setPricesEtherFi --network mainnet',                '2,32 * * * *',          'UTC', false, NULL),
 ('arm-oeth', 'mainnet_set_prices_ethena',            'cd /app && pnpm hardhat setPricesEthena --network mainnet',                 '4 * * * *',             'UTC', false, NULL),
-('arm-oeth', 'mainnet_set_prices_usdc',              'cd /app && pnpm hardhat setPricesUSDC --network mainnet',                   '6 * * * *',             'UTC', false, NULL),
+('arm-oeth', 'mainnet_set_prices_usdc_pyusd',        'cd /app && pnpm hardhat setPricesUSDCPYUSD --network mainnet',              '6 * * * *',             'UTC', false, NULL),
+('arm-oeth', 'mainnet_set_prices_usdc_usdg',         'cd /app && pnpm hardhat setPricesUSDCUSDG --network mainnet',               '6 * * * *',             'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_weth_lido_withdraw',   'cd /app && pnpm hardhat autoRequestWETHLidoWithdraw --network mainnet',    '29,58 12-23,0-8 * * *', 'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_weth_lido_withdraw',     'cd /app && pnpm hardhat autoClaimWETHLidoWithdraw --network mainnet',      '32 0,12 * * *',         'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_weth_etherfi_withdraw','cd /app && pnpm hardhat autoRequestWETHEtherFiWithdraw --network mainnet', '10,40 * * * *',         'UTC', false, NULL),
@@ -67,11 +69,5 @@ INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, not
 -- ARM cap changes: manual-only (enabled=false). Edit `--arm`, `--accounts`,
 -- and/or `--cap` before using "Run now".
 ('arm-oeth', 'Set Liquidity Provider Caps - Mainnet','cd /app && pnpm hardhat setLiquidityProviderCapsAction --arm lido --accounts 0x0000000000000000000000000000000000000000 --cap 20000 --network mainnet', '0 0 * * *', 'UTC', false, NULL),
-('arm-oeth', 'Set Total Assets Cap - Mainnet',       'cd /app && pnpm hardhat setTotalAssetsCapAction --arm lido --cap 100000 --network mainnet', '0 0 * * *',         'UTC', false, NULL),
-('arm-oeth', 'sonic_auto_request_withdraw',          'cd /app && pnpm hardhat autoRequestWithdrawSonic --network sonic',          '48,18 * * * *',         'UTC', false, NULL),
-('arm-oeth', 'sonic_auto_claim_withdraw',            'cd /app && pnpm hardhat autoClaimWithdrawSonic --network sonic',            '10 * * * *',            'UTC', false, NULL),
-('arm-oeth', 'sonic_collect_fees',                   'cd /app && pnpm hardhat collectFeesSonic --network sonic',                  '55 23 * * *',           'UTC', false, NULL),
-('arm-oeth', 'sonic_allocate',                       'cd /app && pnpm hardhat allocateSonic --network sonic',                     '1,31 * * * *',          'UTC', false, NULL),
-('arm-oeth', 'os_silo_set_prices',                   'cd /app && pnpm hardhat setOSSiloPriceAction --network sonic',              '*/30 * * * *',          'UTC', false, NULL),
-('arm-oeth', 'sonic_collect_rewards',                'cd /app && pnpm hardhat collectRewardsSonic --network sonic',               '45 23 * * *',           'UTC', false, NULL)
+('arm-oeth', 'Set Total Assets Cap - Mainnet',       'cd /app && pnpm hardhat setTotalAssetsCapAction --arm lido --cap 100000 --network mainnet', '0 0 * * *',         'UTC', false, NULL)
 ON CONFLICT (product, name) DO NOTHING;

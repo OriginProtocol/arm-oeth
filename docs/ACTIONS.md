@@ -27,10 +27,43 @@ An explicit `--amount` is used unchanged.
 `--buy-price` and `--sell-price` bypass DEX-derived pricing and set an exact
 pair. Both must be supplied together; `--amount` is not used in this mode.
 
+`setPricesEthena --tranche true` enables tranche pricing on the Ethena ARM:
+the buy-side liquidity limit and the aggregator quote size are one tranche of
+the available liquidity (`--tranche-pct` of `getReserves`, rounded to
+`--tranche-step`, at least `--tranche-min`, or the whole liquidity below it),
+and the maximum buy price follows a utilisation ladder. Utilisation is
+`1 - available liquidity / (total assets - outstanding LP withdrawal requests)`:
+both sides are net of `reservedWithdrawLiquidity`, so a redeem request alone
+does not move the ladder. `--ladder` lists the minimum discount
+below NAV in basis points at each utilisation level (`50:2.5,70:3.5,85:5` =
+2.5 bps below 50% deployed, 3.5 bps at 70%, 5 bps from 85%), linearly
+interpolated and quantised to `--ladder-step`. The aggregator quote can only
+widen the discount beyond the ladder; `--max-buy-price` stays as an absolute
+guard and must be looser than the ladder floor or the ladder is inert.
+`--buy-amount` and `--amount` are ignored in this mode. The buy limit alone only
+triggers a transaction once `--cap-tolerance` of the tranche has been consumed
+or the tranche shrank; an uncapped sell limit decremented by swaps is left
+alone. `--dryrun true` logs the targets without sending the transaction.
+The schedule runs every 2 minutes: there is no on-chain watcher yet, so the
+cron is what reopens a consumed tranche and moves the ladder after a burst of
+fills (39% of the historical volume lands within 10 minutes of the previous
+fill, 22% within 2). The cadence does not drive the number of transactions;
+the price tolerance, the ladder quantisation and `--cap-tolerance` do.
+
 `setPricesWETH` uses the Lido pricing profile and 1Inch for `STETH,WSTETH`, and
 the EtherFi pricing profile and Kyber for `EETH,WEETH`. It processes all four
 bases unless `--bases` is supplied. Explicit price, liquidity, aggregator,
 range, tolerance, and quote-amount flags apply to every selected base.
+
+Every `allocate*` action accepts an optional `--threshold` in the ARM's
+liquidity asset and defaults to: Lido `100 WETH`, EtherFi `20 WETH`, Ethena
+`30,000 USDe`, USDC `15,000 USDC`, WETH `100 WETH`, OETH `100 WETH`. The threshold skips small liquidity
+deltas; the ARM contract determines the actual amount allocated.
+
+The allocation actions also accept an optional `--max-gas-price` in gwei. It
+defaults to `5` for Lido, EtherFi, Ethena, USDC, and WETH, and `500` for OETH.
+
+Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the ARM's `feeCollector`. For the Lido, WETH, Ethena and USDC ARMs that is the Origin FeeSplitter (`0xbbE5…0464`), which `feeSplitterDistribute` forwards to the OGN buyback. The EtherFi ARM still pays the old buyback Safe.
 
 ## Lido ARM — mainnet
 
@@ -53,13 +86,13 @@ range, tolerance, and quote-amount flags apply to every selected base.
 
 ## Ethena ARM — mainnet
 
-| Action                      | Cron          | Description                                |
-| --------------------------- | ------------- | ------------------------------------------ |
-| `autoRequestEthenaWithdraw` | `12 * * * *`  | Request Ethena withdrawals from Ethena ARM |
-| `autoClaimEthenaWithdraw`   | `40 * * * *`  | Claim Ethena withdrawals from Ethena ARM   |
-| `collectEthenaFees`         | `45 23 * * *` | Collect fees from Ethena ARM               |
-| `allocateEthena`            | `28 * * * *`  | Allocate liquidity for Ethena ARM          |
-| `setPricesEthena`           | `4 * * * *`   | Set prices for Ethena ARM                  |
+| Action                      | Cron          | Description                                 |
+| --------------------------- | ------------- | ------------------------------------------- |
+| `autoRequestEthenaWithdraw` | `12 * * * *`  | Request Ethena withdrawals from Ethena ARM  |
+| `autoClaimEthenaWithdraw`   | `40 * * * *`  | Claim Ethena withdrawals from Ethena ARM    |
+| `collectEthenaFees`         | `45 23 * * *` | Collect fees from Ethena ARM                |
+| `allocateEthena`            | `28 * * * *`  | Allocate liquidity for Ethena ARM           |
+| `setPricesEthena`           | `*/2 * * * *` | Set prices for Ethena ARM (tranche pricing) |
 
 ## USDC ARM — mainnet
 
@@ -69,7 +102,8 @@ range, tolerance, and quote-amount flags apply to every selected base.
 | `autoClaimUSDCWithdraw`   | `44 * * * *`  | Claim USDC settled by Paxos redemptions for the USDC ARM             |
 | `collectUSDCFees`         | `50 23 * * *` | Collect fees from USDC ARM                                           |
 | `allocateUSDC`            | `26 * * * *`  | Allocate liquidity for USDC ARM                                      |
-| `setPricesUSDC`           | `6 * * * *`   | Set prices for USDC ARM                                              |
+| `setPricesUSDCPYUSD`      | `6 * * * *`   | Set PYUSD prices for USDC ARM                                        |
+| `setPricesUSDCUSDG`       | `6 * * * *`   | Set USDG prices for USDC ARM                                         |
 
 ## WETH ARM — mainnet
 
@@ -83,17 +117,6 @@ range, tolerance, and quote-amount flags apply to every selected base.
 | `allocateWETH`                                                                                                                                                     | `38,08 * * * *`         | Allocate liquidity for WETH ARM                |
 | `setPricesWETH --bases STETH,WSTETH --fee 0.6 --inch false --kyber true --tolerance 0.1 --amount 30 --offset 0.3 --max-buy-price 0.99996 --min-sell-price 0.99998` | `*/10 * * * *`          | Set WETH ARM prices for Lido base assets       |
 | `setPricesWETH --bases EETH,WEETH --fee 0.6 --inch false --kyber true --tolerance 0.1 --amount 30 --offset 0.3 --max-buy-price 0.99996 --min-sell-price 0.99998`   | `2-59/10 * * * *`       | Set WETH ARM prices for Ether.fi base assets   |
-
-## Origin ARM — Sonic
-
-| Action                     | Cron            | Description                                             |
-| -------------------------- | --------------- | ------------------------------------------------------- |
-| `autoRequestWithdrawSonic` | `48,18 * * * *` | Request withdrawals from Origin ARM on Sonic            |
-| `autoClaimWithdrawSonic`   | `10 * * * *`    | Claim withdrawals from Origin ARM on Sonic and allocate |
-| `collectFeesSonic`         | `55 23 * * *`   | Collect fees from Origin ARM on Sonic                   |
-| `allocateSonic`            | `1,31 * * * *`  | Allocate liquidity for Origin ARM on Sonic              |
-| `setOSSiloPriceAction`     | `*/30 * * * *`  | Set prices on Sonic ARM                                 |
-| `collectRewardsSonic`      | `45 23 * * *`   | Collect rewards from the Sonic harvester                |
 
 ## System
 

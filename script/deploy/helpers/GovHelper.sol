@@ -185,6 +185,9 @@ library GovHelper {
     /// @dev Executes the full proposal flow: create → vote → queue → execute.
     ///      Uses vm.prank to impersonate the governance multisig.
     ///      Manipulates block number and timestamp to bypass voting delays.
+    ///      Defeated proposals are resubmitted with a distinct description on the fork,
+    ///      preserving their actions while generating a new proposal ID.
+    ///      Leaves the caller's proposal unchanged, including memory arguments.
     ///
     ///      Lifecycle stages:
     ///      1. Pending: Proposal created, waiting for voting delay
@@ -196,6 +199,10 @@ library GovHelper {
     /// @param log Whether logging is enabled
     /// @param prop The proposal to simulate
     function simulate(bool log, GovProposal memory prop) internal {
+        // Allocate a separate struct before changing the description. The actions
+        // are shared because simulation only reads them.
+        prop = GovProposal({description: prop.description, actions: prop.actions});
+
         // ===== Setup: Label addresses for trace readability =====
         address govMultisig = Mainnet.MULTISIG_5_OF_8;
         vm.label(govMultisig, "Gov Multisig");
@@ -208,6 +215,16 @@ library GovHelper {
 
         // ===== Check if proposal already exists =====
         uint256 snapshot = governance.proposalSnapshot(proposalId);
+
+        // A defeated proposal cannot be voted on or executed again. Give the same
+        // actions a fresh ID for fork simulation, including if an earlier simulation
+        // description was itself submitted and defeated on-chain.
+        while (snapshot != 0 && governance.state(proposalId) == IGovernance.ProposalState.Defeated) {
+            log.info("Resubmitting defeated proposal on fork...");
+            prop.description = string.concat(prop.description, " (fork simulation)");
+            proposalId = id(prop);
+            snapshot = governance.proposalSnapshot(proposalId);
+        }
 
         // ===== Stage 1: Create Proposal =====
         if (snapshot == 0) {
