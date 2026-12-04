@@ -21,7 +21,7 @@ const ADAPTER_ABI = [
   "function claimUnstake(uint256)",
   "function cancelOrder(uint256 requestId,bytes32 expectedOrderHash)",
   `function authorizeOrder(uint256 requestId,${ORDER} order)`,
-  "event OrderAuthorized(uint256 indexed requestId,bytes32 indexed orderHash,uint128 nonce,uint128 usdcAmount)",
+  "event OrderAuthorized(uint256 indexed requestId,bytes32 indexed orderHash,uint128 nonce,uint128 usdcAmount,uint120 expiry,string orderId)",
 ];
 const MINTING_ABI = [
   `function hashOrder(${ORDER}) view returns (bytes32)`,
@@ -29,6 +29,9 @@ const MINTING_ABI = [
   "error InvalidNonce()",
 ];
 const adapterInterface = new Interface(ADAPTER_ABI);
+const legacyAuthorizationTopic = new Interface([
+  "event OrderAuthorized(uint256 indexed requestId,bytes32 indexed orderHash,uint128 nonce,uint128 usdcAmount)",
+]).getEvent("OrderAuthorized").topicHash;
 
 const positiveInteger = (value, name, max = 100000) => {
   const n = Number(value);
@@ -177,15 +180,16 @@ const buildOrder = async ({
   };
 };
 
-// Recover the entire authorized RFQ from confirmed calldata, including after a worker restart.
+// Reconstruct the RFQ from the adapter's event regardless of the transaction's entry point.
 const recoverOrder = async ({
   adapter,
   minting,
   provider,
   id,
-  hash,
+  request,
   lookbackBlocks = 10000,
 }) => {
+  const hash = request.orderHash;
   if (hash === ZeroHash) throw new Error("No authorized Ethena order");
   const address = await adapter.getAddress();
   const latest = await provider.getBlockNumber();
@@ -197,6 +201,7 @@ const recoverOrder = async ({
     id,
     hash,
   ]);
+  topics[0] = [topics[0], legacyAuthorizationTopic];
   for (let toBlock = latest; toBlock >= earliest; toBlock -= 1000) {
     const logs = await provider.getLogs({
       address,
@@ -205,15 +210,31 @@ const recoverOrder = async ({
       toBlock,
     });
     if (!logs.length) continue;
-    const tx = await provider.getTransaction(
-      logs[logs.length - 1].transactionHash,
-    );
-    if (!tx || getAddress(tx.to) !== getAddress(address))
-      throw new Error("Missing Ethena authorization transaction");
-    const decoded = adapterInterface.parseTransaction({ data: tx.data });
-    if (decoded?.name !== "authorizeOrder" || decoded.args.requestId !== id)
-      throw new Error("Invalid Ethena authorization calldata");
-    const order = decoded.args.order.toObject();
+    const log = logs[logs.length - 1];
+    const event = adapterInterface.parseLog(log);
+    let order;
+    if (event) {
+      order = {
+        order_id: event.args.orderId,
+        order_type: 1,
+        expiry: event.args.expiry,
+        nonce: event.args.nonce,
+        benefactor: address,
+        beneficiary: address,
+        collateral_asset: await adapter.asset(),
+        collateral_amount: event.args.usdcAmount,
+        usde_amount: request.usdeAmount,
+      };
+    } else {
+      // Earlier events omitted the order ID and expiry. Recover direct calls from calldata.
+      const tx = await provider.getTransaction(log.transactionHash);
+      if (!tx?.to || getAddress(tx.to) !== getAddress(address))
+        throw new Error("Missing Ethena authorization transaction");
+      const decoded = adapterInterface.parseTransaction({ data: tx.data });
+      if (decoded?.name !== "authorizeOrder" || decoded.args.requestId !== id)
+        throw new Error("Invalid Ethena authorization calldata");
+      order = decoded.args.order.toObject();
+    }
     if ((await minting.hashOrder(order)) !== hash)
       throw new Error("Recovered Ethena order hash mismatch");
     return order;

@@ -23,6 +23,9 @@ const {
 const address = "0x0000000000000000000000000000000000000123";
 const unstaker = "0x0000000000000000000000000000000000000456";
 const iface = new Interface(ADAPTER_ABI);
+const legacyIface = new Interface([
+  "event OrderAuthorized(uint256 indexed requestId,bytes32 indexed orderHash,uint128 nonce,uint128 usdcAmount)",
+]);
 const hashOrder = (order) =>
   keccak256(iface.encodeFunctionData("authorizeOrder", [0, order]));
 const quote = () => ({
@@ -46,7 +49,10 @@ const request = (overrides = {}) => ({
   ...overrides,
 });
 
-const fixture = () => {
+const fixture = ({
+  authorizationTarget = address,
+  legacyAuthorization = false,
+} = {}) => {
   const calls = [];
   const requests = [request()];
   const executed = new Set();
@@ -92,15 +98,19 @@ const fixture = () => {
         reserved.add(order.nonce);
         const transactionHash = `tx-${transactions.size}`;
         transactions.set(transactionHash, {
-          to: address,
-          data: iface.encodeFunctionData("authorizeOrder", [id, order]),
+          to: authorizationTarget,
+          data:
+            authorizationTarget === address
+              ? iface.encodeFunctionData("authorizeOrder", [id, order])
+              : "0x",
         });
-        const event = iface.encodeEventLog(iface.getEvent("OrderAuthorized"), [
-          id,
-          hash,
-          order.nonce,
-          order.collateral_amount,
-        ]);
+        const eventIface = legacyAuthorization ? legacyIface : iface;
+        const fields = [id, hash, order.nonce, order.collateral_amount];
+        if (!legacyAuthorization) fields.push(order.expiry, order.order_id);
+        const event = eventIface.encodeEventLog(
+          eventIface.getEvent("OrderAuthorized"),
+          fields,
+        );
         logs.push({ ...event, transactionHash });
         return tx("authorizeOrder");
       },
@@ -127,7 +137,11 @@ const fixture = () => {
       getBlockNumber: async () => 100,
       getLogs: async ({ topics }) =>
         logs.filter((entry) =>
-          entry.topics.every((topic, i) => !topics[i] || topic === topics[i]),
+          topics.every((filter, i) =>
+            Array.isArray(filter)
+              ? filter.includes(entry.topics[i])
+              : !filter || filter === entry.topics[i],
+          ),
         ),
       getTransaction: async (hash) => transactions.get(hash),
     },
@@ -398,8 +412,11 @@ test("an executed order is skipped without API calls or new authorization", asyn
   assert.deepEqual(calls, []);
 });
 
-test("restart after ambiguous API submission recovers and resubmits the exact authorized order", async () => {
-  const { ctx, calls } = fixture();
+test("restart recovers the exact authorized order from a wrapped transaction event", async () => {
+  const { ctx, calls } = fixture({ authorizationTarget: unstaker });
+  ctx.provider.getTransaction = async () => {
+    throw new Error("Wrapped authorization should be recovered from the event");
+  };
   const submit = ctx.api.submit;
   ctx.api.submit = async () => {
     throw new Error("HTTP timeout");
@@ -408,7 +425,7 @@ test("restart after ambiguous API submission recovers and resubmits the exact au
   const recovered = await recoverOrder({
     ...ctx,
     id: 0n,
-    hash: (await ctx.adapter.requests(0n)).orderHash,
+    request: await ctx.adapter.requests(0n),
   });
   calls.length = 0;
   ctx.api.submit = submit;
@@ -424,6 +441,19 @@ test("restart after ambiguous API submission recovers and resubmits the exact au
   );
 });
 
+test("older direct authorizations are recovered from transaction calldata", async () => {
+  const { ctx, calls } = fixture({ legacyAuthorization: true });
+  await settleRequest(ctx, 0n);
+  const original = calls.find((call) => call.submitted).submitted;
+  calls.length = 0;
+  await settleRequest(ctx, 0n);
+  assert.equal(
+    hashOrder(calls.find((call) => call.submitted).submitted),
+    hashOrder(original),
+  );
+  assert.equal(calls.includes("authorizeOrder"), false);
+});
+
 for (const status of ["pending", "executed"]) {
   test(`API ${status} does not trigger replacement or imply an ARM claim`, async () => {
     const { ctx, calls, setStatus } = fixture();
@@ -437,7 +467,9 @@ for (const status of ["pending", "executed"]) {
 
 for (const status of ["expired", "rejected", "reverted"]) {
   test(`${status} RFQ is revoked before replacement with a fresh RFQ and nonce`, async () => {
-    const { ctx, calls, requests, setTime, setStatus } = fixture();
+    const { ctx, calls, requests, setTime, setStatus } = fixture({
+      authorizationTarget: unstaker,
+    });
     await settleRequest(ctx, 0n);
     const firstNonce = requests[0].nonce;
     const firstOrder = calls.find((call) => call.submitted).submitted;
@@ -493,7 +525,7 @@ test("failed authorization confirmation never submits the RFQ to Ethena", async 
   );
 });
 
-test("recovery rejects an order whose calldata does not match the active authorization hash", async () => {
+test("recovery rejects reconstructed orders that do not match the active authorization hash", async () => {
   const { ctx } = fixture();
   await settleRequest(ctx, 0n);
   ctx.minting.hashOrder = async () => ZeroHash;

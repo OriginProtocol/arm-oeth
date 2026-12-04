@@ -115,6 +115,12 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(shares, 100e18);
         assertEq(expected, 100e6);
         assertEq(arm.totalAssets(), beforeAssets);
+        IEthenaMinting.Order memory order = _order(usdeAdapter, 100e18, 99.9e6, 1);
+        bytes32 orderHash = minting.hashOrder(order);
+        vm.expectEmit(true, true, false, true, address(usdeAdapter));
+        emit AbstractEthenaUSDCAssetAdapter.OrderAuthorized(
+            0, orderHash, order.nonce, order.collateral_amount, order.expiry, order.order_id
+        );
         _settle(usdeAdapter, 0, 100e18, 99.9e6);
         uint256 beforeCash = usdc.balanceOf(address(arm));
         (uint256 claimed, uint256 originalExpected, uint256 received) = arm.claimBaseAssetRedeem(address(usde), 100e18);
