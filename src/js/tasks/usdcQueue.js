@@ -27,7 +27,11 @@ const usdcWithdrawBases = async ({
 }) => {
   const discovered = bases === "all";
   const symbols = discovered
-    ? await getArmBaseSymbols({ arm, armName: "USDC" })
+    ? await getArmBaseSymbols({
+        arm,
+        armName: "USDC",
+        allowLegacyFallback: false,
+      })
     : String(bases)
         .split(",")
         .map((base) => base.trim());
