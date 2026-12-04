@@ -2,6 +2,7 @@
 pragma solidity ^0.8.36;
 
 import {Test} from "forge-std/Test.sol";
+import {AbstractARM} from "contracts/AbstractARM.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
 import {Resolver} from "script/deploy/helpers/Resolver.sol";
 import {State} from "script/deploy/helpers/DeploymentTypes.sol";
@@ -89,8 +90,22 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     function test_DeploymentScript_RegistersAssetsWithZeroLimits() public {
         (MultiAssetARM arm, Resolver resolver, $045_DeployUSDCEthenaAdaptersScript deployment) = _deployARMAdapters();
         deployment.runFork(); // Registration remains idempotent on replay.
-        _checkRegistration(arm, Mainnet.USDE, resolver.resolve("USDC_ARM_USDE_ADAPTER"), true);
-        _checkRegistration(arm, Mainnet.SUSDE, resolver.resolve("USDC_ARM_SUSDE_ADAPTER"), false);
+        _checkRegistration(
+            arm,
+            Mainnet.USDE,
+            resolver.resolve("USDC_ARM_USDE_ADAPTER"),
+            resolver.resolve("USDC_ARM_USDE_ADAPTER_IMPL"),
+            true
+        );
+        _checkRegistration(
+            arm,
+            Mainnet.SUSDE,
+            resolver.resolve("USDC_ARM_SUSDE_ADAPTER"),
+            resolver.resolve("USDC_ARM_SUSDE_ADAPTER_IMPL"),
+            false
+        );
+        _checkInitiallyDisabledSwaps(arm, IERC20(Mainnet.USDE));
+        _checkInitiallyDisabledSwaps(arm, IERC20(Mainnet.SUSDE));
     }
 
     function _deployARMAdapters()
@@ -107,18 +122,56 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         arm = MultiAssetARM(payable(armAddress));
     }
 
-    function _checkRegistration(MultiAssetARM arm, address base, address adapter, bool expectedPegged) internal view {
-        (,, uint128 buyRemaining, uint128 sellRemaining, uint128 crossPrice,, bool pegged,, address registeredAdapter) =
-            arm.baseAssetConfigs(base);
-        assertEq(buyRemaining, 0);
-        assertEq(sellRemaining, 0);
-        assertEq(crossPrice, 1e36);
-        assertEq(pegged, expectedPegged);
-        assertEq(registeredAdapter, adapter);
-        assertEq(AbstractEthenaUSDCAssetAdapter(adapter).owner(), arm.owner());
-        assertEq(AbstractEthenaUSDCAssetAdapter(adapter).operator(), Mainnet.ARM_TALOS_RELAYER);
-        assertEq(AbstractEthenaUSDCAssetAdapter(adapter).asset(), Mainnet.USDC);
+    function _checkRegistration(
+        MultiAssetARM arm,
+        address base,
+        address adapter,
+        address implementation,
+        bool expectedPegged
+    ) internal view {
+        {
+            (
+                uint128 buyPrice,
+                uint128 sellPrice,
+                uint128 buyRemaining,
+                uint128 sellRemaining,
+                uint128 crossPrice,
+                uint128 pending,
+                bool pegged,,
+                address registeredAdapter
+            ) = arm.baseAssetConfigs(base);
+            assertEq(buyPrice, 0.998e36);
+            assertEq(sellPrice, 1e36);
+            assertEq(buyRemaining, 0);
+            assertEq(sellRemaining, 0);
+            assertEq(crossPrice, 1e36);
+            assertEq(pending, 0);
+            assertEq(pegged, expectedPegged);
+            assertEq(registeredAdapter, adapter);
+        }
+        assertEq(Proxy(payable(adapter)).implementation(), implementation);
+        AbstractEthenaUSDCAssetAdapter ethenaAdapter = AbstractEthenaUSDCAssetAdapter(adapter);
+        assertEq(ethenaAdapter.owner(), arm.owner());
+        assertEq(ethenaAdapter.operator(), Mainnet.ARM_TALOS_RELAYER);
+        assertEq(ethenaAdapter.asset(), Mainnet.USDC);
+        assertEq(ethenaAdapter.maxRedeemFeeBps(), 10);
+        assertEq(ethenaAdapter.expectedRedeemFeeBps(), 0);
+        assertEq(ethenaAdapter.expectedRedeemGasUSDC(), 1e6);
         assertEq(IERC20(base).allowance(address(arm), adapter), type(uint256).max);
+    }
+
+    function _checkInitiallyDisabledSwaps(MultiAssetARM arm, IERC20 base) internal {
+        IERC20 usdc = IERC20(Mainnet.USDC);
+        deal(address(usdc), address(arm), arm.reservedWithdrawLiquidity() + 1_000_000e6);
+        deal(address(usdc), address(this), 100e6);
+        deal(address(base), address(arm), 1_000e18);
+        deal(address(base), address(this), 100e18);
+        base.approve(address(arm), 100e18);
+        usdc.approve(address(arm), 100e6);
+        vm.expectRevert(AbstractARM.InsufficientLiquidity.selector);
+        arm.swapExactTokensForTokens(base, usdc, 100e18, 0, address(this));
+        vm.expectRevert(AbstractARM.InsufficientLiquidity.selector);
+        arm.swapExactTokensForTokens(usdc, base, 100e6, 0, address(this));
     }
 
     function test_USDe_EthenaSettlement() public {
