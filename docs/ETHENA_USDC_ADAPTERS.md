@@ -91,22 +91,24 @@ If the FIFO head remains unquotable, the ARM operator or owner can manually run
 Use the adapter's `nextPendingIndex()` and the order hash in `requests(id)`, or
 the zero hash if there is no authorization. The adapter checks both values,
 revokes any unexecuted authorization, returns the request's USDe only to the
-ARM, and advances the queue. The ARM removes the original pending valuation in
+ARM, and advances the queue. The task encodes the expected request ID and order
+hash for the existing ARM claim entry point. The adapter reports the original
+pending valuation and zero USDC received, and the ARM clears that valuation in
 the same transaction. For sUSDe, a pending cooldown must be claimable and can be
 released during the unwind. USDe must be registered on the ARM for the returned
 balance to be valued. Executed orders remain claimable through normal settlement.
 
 ## Deployment and activation
 
-`045_DeployUSDCEthenaAdaptersScript` deploys a USDC ARM implementation with unwind
-support and new adapter proxies bound to the existing USDC ARM. Their owner is
+`045_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies with unwind
+support bound to the existing USDC ARM. Their owner is
 the current USDC ARM owner, and their operator is Talos. It initializes a
 10 bps maximum RFQ discount, a 0 bps expected
 proportional fee and a fixed 1 USDC gas estimate per request. These are tunable
 estimates and limits, not a statement of Ethena's actual fees. Its `_fork()`
-path rehearses the owner's proxy upgrade and `addBaseAsset` transactions, with
-parity cross prices and both swap limits at zero. On mainnet the ARM owner must
-submit the upgrade and registration transactions before activation.
+path rehearses the owner's `addBaseAsset` transactions, with parity cross prices
+and both swap limits at zero. On mainnet the ARM owner submits the registration
+transactions before activation.
 
 Before opening swap limits:
 

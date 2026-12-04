@@ -1241,29 +1241,6 @@
   },
   {
     "type": "function",
-    "name": "unwindBaseAssetRedeem",
-    "inputs": [
-      {
-        "name": "baseAsset",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "expectedRequestId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "expectedOrderHash",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
     "name": "withdrawalRequestShares",
     "inputs": [
       {
