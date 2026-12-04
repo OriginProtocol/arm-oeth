@@ -176,6 +176,18 @@ git add build/deployments-1.json
 git commit -m "Add deployment: 017_UpgradeLidoARM"
 ```
 
+### Fast pause roles (deployment 044)
+
+`044_UpgradeARMsPauseRolesScript` deploys new WETH and USDC ARM implementations.
+Submit the generated governance proposal to upgrade the Timelock-owned WETH ARM.
+The 5/8 multisig separately calls `USDC_ARM.upgradeToAndCall(USDC_ARM_IMPL, data)`,
+using `USDC_ARM_IMPL` from `build/deployments-1.json` and
+`data = abi.encodeCall(AbstractARM.setPauseRoles, (MULTISIG_2_OF_8, MULTISIG_5_OF_8))`.
+This sets the roles atomically with each upgrade. Verify both ARMs report the 2/8 as
+`guardian` and the 5/8 as `adminMultisig`, and confirm the USDC Safe transaction before
+considering the deployment complete. Ethena ARM is no longer supported and is excluded from
+implementation deployment and upgrades. Lido and EtherFi are also outside this upgrade's scope.
+
 ### Direct Morpho Blue markets (deployment 046)
 
 `046_DeployUSDCMorphoBlueMarketsScript` deploys nine proxies, each with its own implementation
