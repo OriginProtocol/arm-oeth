@@ -52,8 +52,7 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
         return _queue(shares, roundedAmount, address(unstaker));
     }
 
-    /// @notice Release a matured native cooldown to this adapter before requesting an Ethena RFQ.
-    /// @dev Remains usable if Ethena changes cooldownDuration after the request was opened.
+    /// @notice Release a native cooldown to this adapter after maturity or when Ethena disables cooldowns.
     function claimUnstake(uint256 requestId) external onlyOperatorOrOwner {
         Request storage request = requests[requestId];
         address unstaker = request.unstaker;

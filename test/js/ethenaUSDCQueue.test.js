@@ -125,7 +125,10 @@ const fixture = ({
       hashOrder: async (order) => hashOrder(order),
       verifyNonce: async () => [0n, 0n, 0n],
     },
-    susde: { cooldowns: async () => ({ cooldownEnd: 2000n }) },
+    susde: {
+      cooldownDuration: async () => 1000n,
+      cooldowns: async () => ({ cooldownEnd: 2000n }),
+    },
     arm: {
       claimBaseAssetRedeem: async (base, shares) => {
         calls.push({ claim: shares, base });
@@ -134,7 +137,7 @@ const fixture = ({
     },
     baseAddress: mainnet.sUSDe,
     provider: {
-      getBlock: async () => ({ timestamp }),
+      getBlock: async () => ({ number: 100, timestamp }),
       getBlockNumber: async () => 100,
       getLogs: async ({ topics }) =>
         logs.filter((entry) =>
@@ -436,6 +439,22 @@ test("native sUSDe waits for maturity, then confirms unstaking before requesting
     calls.indexOf("confirmed:claimUnstake") <
       calls.findIndex((call) => call.quote),
   );
+});
+
+test("an existing native sUSDe request settles early when Ethena disables cooldowns", async () => {
+  const { ctx, calls, requests } = fixture();
+  requests[0].unstaker = unstaker;
+  await settleRequest(ctx, 0n);
+  assert.deepEqual(calls, []);
+
+  ctx.susde.cooldownDuration = async ({ blockTag }) => {
+    assert.equal(blockTag, 100);
+    return 0n;
+  };
+  await settleRequest(ctx, 0n);
+  assert.equal(requests[0].unstaker, ZeroAddress);
+  assert(calls.includes("confirmed:claimUnstake"));
+  assert(calls.some((call) => call.submitted));
 });
 
 test("an executed order is skipped without API calls or new authorization", async () => {

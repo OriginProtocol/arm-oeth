@@ -164,7 +164,6 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         _settle(susdeAdapter, 1, 100e18, 100e6);
         vm.expectRevert("Adapter: order not executed");
         arm.claimBaseAssetRedeem(address(susde), 80e18);
-        vm.warp(block.timestamp + 7 days);
         susdeAdapter.claimUnstake(0);
         _settle(susdeAdapter, 0, 100e18, 100e6);
         // Claiming one request must leave the other request's USDC untouched.

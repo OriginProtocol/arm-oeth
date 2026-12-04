@@ -79,10 +79,10 @@ contract MockStakedUSDe is ERC20 {
         cooldowns[msg.sender].underlyingAmount += uint152(assets);
     }
 
-    /// @dev Releases the caller's cooled-down USDe to `receiver` once the cooldown has elapsed.
+    /// @dev Releases USDe to `receiver` after maturity or when cooldowns are disabled.
     function unstake(address receiver) external {
         UserCooldown memory cooldown = cooldowns[msg.sender];
-        require(block.timestamp >= cooldown.cooldownEnd, "MockSUSDe: invalid cooldown");
+        require(block.timestamp >= cooldown.cooldownEnd || cooldownDuration == 0, "MockSUSDe: invalid cooldown");
         delete cooldowns[msg.sender];
         usde.transfer(receiver, cooldown.underlyingAmount);
     }

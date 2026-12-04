@@ -201,6 +201,20 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         _settle(susdeAdapter, 100e18, IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)));
     }
 
+    function test_SUSDe_NativeCooldown_EthenaSettlementAfterCooldownIsDisabled() public {
+        IEthenaAdmin admin = IEthenaAdmin(Mainnet.SUSDE);
+        vm.prank(admin.owner());
+        admin.setCooldownDuration(1 days);
+        deal(Mainnet.SUSDE, address(this), 100e18);
+        IERC20(Mainnet.SUSDE).approve(address(susdeAdapter), 100e18);
+        susdeAdapter.requestRedeem(100e18);
+
+        vm.prank(admin.owner());
+        admin.setCooldownDuration(0);
+        susdeAdapter.claimUnstake(0);
+        _settle(susdeAdapter, 100e18, IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)));
+    }
+
     function test_USDe_FullARMFlow_RealizesRFQFee() public {
         _testFullARMFlow(0);
     }
