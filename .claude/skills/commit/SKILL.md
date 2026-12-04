@@ -82,7 +82,7 @@ Analyze the staged diff (`git diff --cached`) and generate a Conventional Commit
 - `chore` — tooling, config, dependencies, CI
 
 **Scope** — derived from the primary area of change:
-- `lido` / `etherfi` / `ethena` / `origin` — ARM-specific
+- `lido` / `ethena` / `origin` / `usdc` / `weth` — ARM-specific
 - `arm` — core AbstractARM
 - `deploy` — deployment scripts
 - `js` — JavaScript automation/actions

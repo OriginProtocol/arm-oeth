@@ -17,10 +17,6 @@ const { allocate, collectFees, setARMBuffer } = require("./admin");
 const { claimMerklRewards, collectMorphoRewards } = require("./rewards");
 const { requestLidoWithdrawals, claimLidoWithdrawals } = require("./lidoQueue");
 const {
-  requestEtherFiWithdrawals,
-  claimEtherFiWithdrawals,
-} = require("./etherfiQueue");
-const {
   requestEthenaWithdrawals,
   claimEthenaWithdrawals,
   ethenaWithdrawStatus,
@@ -937,83 +933,6 @@ subtask("setARMBuffer", "Set the ARM buffer percentage")
     await setARMBuffer({ signer, arm: armContract, buffer, execute });
   });
 task("setARMBuffer").setAction(async (_, __, runSuper) => {
-  return runSuper();
-});
-
-// EtherFi
-
-subtask(
-  "requestEtherFiWithdrawals",
-  "Request withdrawals from the EtherFi withdrawal queue",
-)
-  .addOptionalParam(
-    "amount",
-    "Exact amount of eETH to withdraw. (default: all)",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "thresholdAmount",
-    "Minimum amount of base assets that will be withdrawn if liquidity is available in the ARM or active market",
-    12,
-    types.float,
-  )
-  .addOptionalParam(
-    "minAmount",
-    "Minimum amount of base assets that will be withdrawn if no liquidity is available in the ARM or active market",
-    0.03,
-    types.float,
-  )
-  .addOptionalParam(
-    "base",
-    "Base asset symbol to withdraw. eg EETH or WEETH",
-    undefined,
-    types.string,
-  )
-  .setAction(async (taskArgs) => {
-    const signer = await getSigner();
-    const eeth = await resolveAsset("EETH");
-
-    const armContract = await resolveArmContract("EtherFi");
-
-    await requestEtherFiWithdrawals({
-      ...taskArgs,
-      signer,
-      eeth,
-      arm: armContract,
-      armName: "EtherFi",
-    });
-  });
-task("requestEtherFiWithdrawals").setAction(async (_, __, runSuper) => {
-  return runSuper();
-});
-
-subtask("claimEtherFiWithdrawals", "Claim requested withdrawals from EtherFi")
-  .addOptionalParam(
-    "id",
-    "Request identifier. (default: all)",
-    undefined,
-    types.string,
-  )
-  .addOptionalParam(
-    "base",
-    "Base asset symbol to claim. eg EETH or WEETH",
-    undefined,
-    types.string,
-  )
-  .setAction(async (taskArgs) => {
-    const signer = await getSigner();
-
-    const armContract = await resolveArmContract("EtherFi");
-
-    await claimEtherFiWithdrawals({
-      ...taskArgs,
-      signer,
-      arm: armContract,
-      armName: "EtherFi",
-    });
-  });
-task("claimEtherFiWithdrawals").setAction(async (_, __, runSuper) => {
   return runSuper();
 });
 
