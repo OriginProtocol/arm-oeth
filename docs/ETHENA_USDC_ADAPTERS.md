@@ -139,9 +139,11 @@ pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
   100) is the quoted USDC proceeds, including RFQ fees. `--max-requests` defaults
   to 20 per adapter. A later executed request cannot bypass an unsettled head.
 
-Settlement runs recover existing authorized orders from their on-chain events
-and transaction calldata, so they do not require a local order database. They
-leave pending API orders alone, resubmit an unexpired order not found by the API,
+Settlement runs reconstruct authorized orders from the adapter's event and
+queued request, including authorizations made through a Safe or batch call.
+They verify the reconstructed hash against the active authorization. For older
+events, direct authorizations can still be recovered from transaction calldata.
+Settlement runs leave pending API orders alone, resubmit an unexpired order not found by the API,
 and revoke expired/rejected/reverted orders before obtaining a fresh RFQ and
 nonce. API timeouts or unexpected failures leave the authorization for the next
 run to reconcile. Only on-chain nonce consumption makes an order claimable.

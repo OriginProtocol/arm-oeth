@@ -119,7 +119,7 @@ const settleRequest = async (ctx, id) => {
   }
   let order;
   if (request.orderHash !== ZeroHash) {
-    order = await recoverOrder({ ...ctx, id, hash: request.orderHash });
+    order = await recoverOrder({ ...ctx, id, request });
     block = await ctx.provider.getBlock("latest");
     const expired = BigInt(block.timestamp) > BigInt(order.expiry);
     const status = expired ? undefined : await ctx.api.status(order.order_id);

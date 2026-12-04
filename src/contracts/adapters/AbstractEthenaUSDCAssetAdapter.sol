@@ -61,7 +61,14 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     }
 
     event RedeemRequested(uint256 indexed requestId, uint256 shares, uint256 assetsExpected);
-    event OrderAuthorized(uint256 indexed requestId, bytes32 indexed orderHash, uint128 nonce, uint128 usdcAmount);
+    event OrderAuthorized(
+        uint256 indexed requestId,
+        bytes32 indexed orderHash,
+        uint128 nonce,
+        uint128 usdcAmount,
+        uint120 expiry,
+        string orderId
+    );
     event OrderCancelled(uint256 indexed requestId, bytes32 indexed orderHash);
     event MaxRedeemFeeUpdated(uint256 feeBps);
     event ExpectedRedeemCostsUpdated(uint256 feeBps, uint256 gasUSDC);
@@ -141,7 +148,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         request.usdcAmount = order.collateral_amount;
         reservedNonces[order.nonce] = true;
         approvedOrders[orderHash] = true;
-        emit OrderAuthorized(requestId, orderHash, order.nonce, order.collateral_amount);
+        emit OrderAuthorized(requestId, orderHash, order.nonce, order.collateral_amount, order.expiry, order.order_id);
     }
 
     /// @notice Revoke an unexecuted order so an expired or rejected RFQ can be replaced.
