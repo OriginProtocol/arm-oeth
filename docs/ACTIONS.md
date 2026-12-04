@@ -22,7 +22,10 @@ set to the maximum `uint128` value. Liquidity amounts are token-denominated:
 by the action.
 When `--amount` is omitted, the DEX quote amount is the smaller of the
 withdrawable ARM/market reserves and the corresponding price liquidity limit.
-An explicit `--amount` is used unchanged.
+Non-tranche USDC pricing rounds that amount down to the precision both tokens
+support and uses `--min-quote-amount` (default `1000` tokens) if the result is
+smaller. Both sides use the same quote size. The floor applies only to reference
+quotes. An explicit `--amount` is used unchanged in non-tranche mode.
 
 `--buy-price` and `--sell-price` bypass DEX-derived pricing and set an exact
 pair. Both must be supplied together; `--amount` is not used in this mode.

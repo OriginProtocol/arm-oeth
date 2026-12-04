@@ -52,6 +52,7 @@ const scaleTo18 = (value, decimals) => value * 10n ** BigInt(18 - decimals);
  * base - base asset symbol. eg STETH, WSTETH, EETH, WEETH, SUSDE, OETH, WOETH, OS
  * wrapped - adjust market prices by the adapter conversion rate
  * liquidityQuoteAmount - optional DEX buy-side amount in liquidity-token units; amount remains the base-token sell-side amount
+ * minQuoteAmount - optional floor in token units for automatically sized two-sided quotes
  * buyCapToleranceBps - optional, share of the buy liquidity limit (2500 = 25%) that must be consumed before the limit alone triggers an update
  * @returns
  */
@@ -161,6 +162,7 @@ const setPrices = async (options) => {
 
       const dexAmount = resolveDexQuoteAmount({
         amount: options.amount,
+        minQuoteAmount: options.minQuoteAmount,
         liquidityAssets: reserves?.liquidityAssets ?? reserves?.[0],
         baseAssetReserve: reserves?.baseAssetReserve ?? reserves?.[1],
         buyLiquidity: parseSwapCap(buyAmount, liquidityDecimals),
@@ -170,7 +172,7 @@ const setPrices = async (options) => {
       });
       if (options.amount === undefined || options.amount === null) {
         log(
-          `Using ${dexAmount} as the DEX quote amount based on available reserves and price liquidity`,
+          `Using ${dexAmount} as the DEX quote amount from reserves, price liquidity, and any quote minimum`,
         );
       }
 

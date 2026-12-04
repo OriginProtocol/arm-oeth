@@ -77,6 +77,12 @@ const registerSetPricesUSDCAction = (
           types.float,
         )
         .addOptionalParam(
+          "minQuoteAmount",
+          "Minimum automatic non-tranche DEX quote amount in token units (1 = 1 token).",
+          1_000,
+          types.float,
+        )
+        .addOptionalParam(
           "inch",
           "Use 1Inch as the aggregator price source.",
           false,
@@ -239,6 +245,7 @@ const registerSetPricesUSDCAction = (
           kyber: args.kyber,
           inch: args.inch,
           amount: args.amount,
+          minQuoteAmount: args.minQuoteAmount,
           tolerance: args.tolerance,
           fee: args.fee,
           offset: args.offset,
