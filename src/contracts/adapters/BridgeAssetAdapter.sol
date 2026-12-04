@@ -4,10 +4,10 @@ pragma solidity ^0.8.36;
 import {AbstractOffchainIssuerAssetAdapter} from "./AbstractOffchainIssuerAssetAdapter.sol";
 
 /**
- * @title Bridge asset adapter
- * @notice Adapter for redeeming Bridge-issued stablecoins, such as Open Standard's Open USD, into USDC through a
- * Bridge liquidation address. The operator sends queued base assets to the liquidation address, and Bridge pays
- * USDC, less any settlement fee, back to this adapter on-chain.
+ * @title Bridge Building Inc. asset adapter
+ * @notice Adapter for redeeming stablecoins issued by Bridge Building Inc., such as Open Standard's Open USD and
+ * Phantom's **CASH**, into USDC through a Bridge liquidation address. The operator sends queued base assets to the
+ * liquidation address, and Bridge pays USDC, less any settlement fee, back to this adapter on-chain.
  * @dev Bridge neither credits nor returns deposits below its route minimum (1 Open USD), so set `minSubmitShares`.
  * Point the liquidation address's `return_address` at this adapter, and requeue refunded deposits with
  * `requeueReturnedShares`.
