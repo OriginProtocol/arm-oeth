@@ -9,9 +9,8 @@ const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 type USDCBase = "PYUSD" | "USDG" | "OPENUSD";
 
-// Buy-side bounds must stay below each base asset's cross price. Paxos
-// settles 1:1 so its cross price is 0.99997, while Bridge charges a 0.1%
-// settlement fee on Open USD so its cross price is 0.999.
+// Buy-side bounds must stay below each base asset's cross price.
+// Open USD uses a tighter maximum to reflect Bridge's 0.1% settlement fee.
 const BUY_PRICE_BOUNDS: Record<USDCBase, { max: number; min: number }> = {
   PYUSD: { max: 0.99995, min: 0.998 },
   USDG: { max: 0.99995, min: 0.998 },

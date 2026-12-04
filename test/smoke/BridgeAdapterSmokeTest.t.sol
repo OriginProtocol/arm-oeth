@@ -20,8 +20,8 @@ import {Mainnet} from "contracts/utils/Addresses.sol";
 contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
     /// @dev 10 = 0.1% Bridge settlement fee.
     uint256 internal constant BRIDGE_FEE = 10;
-    /// @dev 0.999e36 = 1 - BRIDGE_FEE, so the ARM values queued Open USD at what Bridge will pay.
-    uint256 internal constant OPEN_USD_CROSS_PRICE = 0.999e36;
+    /// @dev 1e36 values 1 Open USD at 1 USDC while the redemption is pending.
+    uint256 internal constant OPEN_USD_CROSS_PRICE = 1e36;
     /// @dev 1e6 = 1 Open USD, Bridge's minimum for the Open USD -> USDC route.
     uint256 internal constant BRIDGE_MIN = 1e6;
     uint256 internal constant AMOUNT = 10_000e6;
@@ -191,8 +191,8 @@ contract Fork_BridgeAdapter_Smoke_Test is AbstractSmokeTest {
         assertEq(usdc.balanceOf(address(usdcARM)), armUsdcBefore + settled, "ARM USDC");
         assertEq(usdc.balanceOf(address(adapter)), 0, "adapter USDC");
         assertEq(adapter.settlingShares(), 0, "settlingShares cleared");
-        // The cross price already discounts the Bridge fee, so LPs see no loss at any step.
-        assertApproxEqAbs(usdcARM.totalAssets(), totalAssetsBefore, 2, "totalAssets unchanged");
+        // The ARM carries the request at parity and realizes the settlement fee on claim.
+        assertApproxEqAbs(usdcARM.totalAssets(), totalAssetsBefore - (AMOUNT - settled), 2, "settlement fee realized");
     }
 
     function test_OpenUSD_ReturnedDeposit_IsRequeued() external {
