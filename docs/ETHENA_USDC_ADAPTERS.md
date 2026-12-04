@@ -70,8 +70,7 @@ The ARM's existing request interface records this net amount in its pending
 assets, recognizing estimated costs immediately. On claim, it removes the frozen
 estimate and receives actual USDC; any difference increases or reduces
 `totalAssets()`. Settlement alone does not update the estimate, so a changed RFQ
-can still leave NAV temporarily inaccurate until ARM claim. No AbstractARM
-change or ARM implementation upgrade is required.
+can still leave NAV temporarily inaccurate until ARM claim.
 `maxRedeemFeeBps` bounds the total RFQ discount, including quoted gas costs:
 `10 = 0.1%`, `100 = 1%`. The owner can tune it up to 100. Output checks round down
 to USDC atomic units. Requests worth less than one atomic unit are rejected.
@@ -87,16 +86,27 @@ order. An executed order cannot be cancelled, and unexpected failures
 from the minting contract's nonce reader propagate instead of being treated as
 successful settlement. Donated USDC cannot make an unexecuted order claimable.
 
+If the FIFO head remains unquotable, the ARM operator or owner can manually run
+`unwindUSDCEthenaWithdraw --network mainnet --base USDE --request-id <id> --order-hash <hash>`.
+Use the adapter's `nextPendingIndex()` and the order hash in `requests(id)`, or
+the zero hash if there is no authorization. The adapter checks both values,
+revokes any unexecuted authorization, returns the request's USDe only to the
+ARM, and advances the queue. The ARM removes the original pending valuation in
+the same transaction. For sUSDe, a pending cooldown must be claimable and can be
+released during the unwind. USDe must be registered on the ARM for the returned
+balance to be valued. Executed orders remain claimable through normal settlement.
+
 ## Deployment and activation
 
-`045_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies and implementations
-bound to the existing USDC ARM. Their owner is the current USDC ARM owner; their
-operator is Talos. It initializes a 10 bps maximum RFQ discount, a 0 bps expected
+`045_DeployUSDCEthenaAdaptersScript` deploys a USDC ARM implementation with unwind
+support and new adapter proxies bound to the existing USDC ARM. Their owner is
+the current USDC ARM owner, and their operator is Talos. It initializes a
+10 bps maximum RFQ discount, a 0 bps expected
 proportional fee and a fixed 1 USDC gas estimate per request. These are tunable
 estimates and limits, not a statement of Ethena's actual fees. Its `_fork()`
-path rehearses the owner's `addBaseAsset` transactions, with parity cross prices
-and both swap limits at zero. On mainnet those registration transactions must
-be submitted by the ARM owner separately.
+path rehearses the owner's proxy upgrade and `addBaseAsset` transactions, with
+parity cross prices and both swap limits at zero. On mainnet the ARM owner must
+submit the upgrade and registration transactions before activation.
 
 Before opening swap limits:
 

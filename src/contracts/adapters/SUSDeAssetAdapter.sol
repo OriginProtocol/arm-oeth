@@ -56,7 +56,14 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
 
     /// @notice Release a native cooldown to this adapter after maturity or when Ethena disables cooldowns.
     function claimUnstake(uint256 requestId) external onlyOperatorOrOwner {
-        Request storage request = requests[requestId];
+        _claimUnstake(requestId, requests[requestId]);
+    }
+
+    function _prepareUnwind(uint256 requestId, Request storage request) internal override {
+        if (request.unstaker != address(0)) _claimUnstake(requestId, request);
+    }
+
+    function _claimUnstake(uint256 requestId, Request storage request) internal {
         address unstaker = request.unstaker;
         require(unstaker != address(0), "Adapter: no cooldown");
         request.unstaker = address(0);

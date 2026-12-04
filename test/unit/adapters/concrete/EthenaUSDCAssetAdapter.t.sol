@@ -108,6 +108,77 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         assertTrue(adapter.orderExecuted(id));
     }
 
+    function test_OperatorUnwindsUnexecutedHeadAndClaimsSettledTail() public {
+        usdeAdapter.setExpectedRedeemCosts(0, 0.02e6);
+        usde.mint(address(arm), 300e18);
+        (, uint256 headExpected) = arm.requestBaseAssetRedeem(address(usde), 100e18);
+        (, uint256 tailExpected) = arm.requestBaseAssetRedeem(address(usde), 200e18);
+        IEthenaMinting.Order memory head = _order(usdeAdapter, 100e18, 99.9e6, 1);
+        bytes32 headHash = minting.hashOrder(head);
+        usdeAdapter.authorizeOrder(0, head);
+        _settle(usdeAdapter, 1, 200e18, 199.9e6);
+
+        address operator = makeAddr("ARM operator");
+        arm.setOperator(operator);
+        vm.prank(stranger);
+        vm.expectRevert(OwnableOperable.OnlyOperatorOrOwner.selector);
+        arm.unwindBaseAssetRedeem(address(usde), 0, headHash);
+        vm.prank(operator);
+        vm.expectRevert("Adapter: only ARM");
+        usdeAdapter.unwindRedeem(0, headHash);
+
+        vm.startPrank(operator);
+        vm.expectRevert("Adapter: FIFO head changed");
+        arm.unwindBaseAssetRedeem(address(usde), 1, headHash);
+        vm.expectRevert("Adapter: order changed");
+        arm.unwindBaseAssetRedeem(address(usde), 0, bytes32(0));
+        vm.expectRevert("Adapter: order not executed");
+        arm.claimBaseAssetRedeem(address(usde), 300e18);
+
+        uint256 assetsBefore = arm.totalAssets();
+        arm.unwindBaseAssetRedeem(address(usde), 0, headHash);
+        assertEq(usde.balanceOf(address(arm)), 100e18);
+        assertEq(arm.totalAssets(), assetsBefore + 100e6 - headExpected);
+        (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(address(usde));
+        assertEq(pending, tailExpected);
+        assertEq(usdeAdapter.nextPendingIndex(), 1);
+        (uint256 headShares,,,,,,) = usdeAdapter.requests(0);
+        assertEq(headShares, 0);
+        assertFalse(usdeAdapter.approvedOrders(headHash));
+        assertTrue(usdeAdapter.reservedNonces(1));
+
+        (,,,, bytes32 tailHash,,) = usdeAdapter.requests(1);
+        vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
+        arm.unwindBaseAssetRedeem(address(usde), 1, tailHash);
+        (,, uint256 received) = arm.claimBaseAssetRedeem(address(usde), 200e18);
+        assertEq(received, 199.9e6);
+        vm.stopPrank();
+    }
+
+    function test_UnwindSUSDeReturnsUnderlyingAfterCooldown() public {
+        uint256 shares = 80e18 + 1e12;
+        susde.mint(address(arm), shares);
+        uint256 underlying = susde.convertToAssets(shares);
+        arm.requestBaseAssetRedeem(address(susde), shares);
+        address operator = makeAddr("ARM operator");
+        arm.setOperator(operator);
+
+        vm.prank(operator);
+        vm.expectRevert("MockSUSDe: invalid cooldown");
+        arm.unwindBaseAssetRedeem(address(susde), 0, bytes32(0));
+        assertEq(susdeAdapter.nextPendingIndex(), 0);
+        assertEq(usde.balanceOf(address(arm)), 0);
+
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(operator);
+        arm.unwindBaseAssetRedeem(address(susde), 0, bytes32(0));
+        assertEq(usde.balanceOf(address(arm)), underlying);
+        assertEq(usde.balanceOf(address(susdeAdapter)), 0);
+        assertEq(susdeAdapter.nextPendingIndex(), 1);
+        (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(address(susde));
+        assertEq(pending, 0);
+    }
+
     function test_USDe_RequestSettleClaim_RealizesFee() public {
         usde.mint(address(arm), 100e18);
         uint256 beforeAssets = arm.totalAssets();

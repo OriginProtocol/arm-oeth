@@ -5,13 +5,14 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {SafeERC20, IERC20 as OZERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {IAssetAdapter, IERC20, IEthenaMinting} from "../Interfaces.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
+import {IAssetAdapterWithUnwind, IERC20, IEthenaMinting} from "../Interfaces.sol";
 import {OwnableOperable} from "../OwnableOperable.sol";
 
 /// @notice Shared FIFO settlement of USDe into USDC through Ethena's whitelisted mint/redeem service.
 /// @dev The operator approves an exact RFQ order on-chain. Ethena's REDEEMER_ROLE relayer executes it
 ///      using EIP1271, then the ARM claims USDC. Each adapter proxy must be whitelisted by Ethena.
-abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOperable {
+abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapterWithUnwind, IERC1271, OwnableOperable {
     using SafeERC20 for OZERC20;
 
     uint256 internal constant USDE_SCALE = 1e12;
@@ -63,6 +64,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     }
 
     event RedeemRequested(uint256 indexed requestId, uint256 shares, uint256 assetsExpected);
+    event RedeemUnwound(uint256 indexed requestId, uint256 usdeAmount, uint128 assetsExpected);
     event OrderAuthorized(
         uint256 indexed requestId,
         bytes32 indexed orderHash,
@@ -162,11 +164,16 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         bytes32 orderHash = request.orderHash;
         require(orderHash != bytes32(0), "Adapter: no order");
         require(orderHash == expectedOrderHash, "Adapter: order changed");
-        minting.verifyNonce(address(this), request.nonce);
-        delete approvedOrders[orderHash];
+        _revokeOrder(requestId, request);
         request.orderHash = bytes32(0);
         request.nonce = 0;
         request.usdcAmount = 0;
+    }
+
+    function _revokeOrder(uint256 requestId, Request storage request) internal {
+        bytes32 orderHash = request.orderHash;
+        minting.verifyNonce(address(this), request.nonce);
+        delete approvedOrders[orderHash];
         emit OrderCancelled(requestId, orderHash);
     }
 
@@ -211,6 +218,33 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");
         nextPendingIndex = cursor;
         OZERC20(address(usdc)).safeTransfer(arm, assetsReceived);
+    }
+
+    /// @inheritdoc IAssetAdapterWithUnwind
+    function unwindRedeem(uint256 expectedRequestId, bytes32 expectedOrderHash)
+        external
+        onlyARM
+        returns (address returnedAsset, uint128 assetsExpected)
+    {
+        require(
+            expectedRequestId == nextPendingIndex && expectedRequestId < totalRequests, "Adapter: FIFO head changed"
+        );
+        Request storage request = requests[expectedRequestId];
+        require(request.orderHash == expectedOrderHash, "Adapter: order changed");
+        if (expectedOrderHash != bytes32(0)) _revokeOrder(expectedRequestId, request);
+        _prepareUnwind(expectedRequestId, request);
+
+        uint256 amountReturned = request.usdeAmount;
+        assetsExpected = SafeCast.toUint128(request.assetsExpected);
+        delete requests[expectedRequestId];
+        nextPendingIndex = expectedRequestId + 1;
+        returnedAsset = address(usde);
+        OZERC20(returnedAsset).safeTransfer(arm, amountReturned);
+        emit RedeemUnwound(expectedRequestId, amountReturned, assetsExpected);
+    }
+
+    function _prepareUnwind(uint256, Request storage request) internal virtual {
+        require(request.unstaker == address(0), "Adapter: request not ready");
     }
 
     function _netUSDC(uint256 usdeAmount, uint256 feeBps) internal pure returns (uint256) {
