@@ -51,10 +51,15 @@ assetsExpected = usdeAmount * (10_000 - expectedRedeemFeeBps) / (10_000 * 1e12)
     - expectedRedeemGasUSDC;
 ```
 
+Each request is capped at **10 million underlying USDe**. For sUSDe, the
+adapter converts the cap to shares at the current exchange rate. Excess
+USDe or sUSDe stays in the ARM for later requests. The cap limits the size
+of a single RFQ. Available Ethena capacity can still be lower.
+
 The adapters round the RFQ amount down to nine significant digits to match
 Ethena's live RFQ amounts. For example, 1,000.123459 USDe is queued as
 1,000.12345 USDe. A USDe request transfers and queues only the rounded amount,
-leaving the remainder in the ARM. An sUSDe request redeems all requested shares,
+leaving the remainder in the ARM. An sUSDe request redeems the capped share amount,
 queues the rounded underlying USDe amount, and returns the remainder to the ARM
 when it receives the USDe. For a native cooldown this happens at `claimUnstake`.
 Gas is deducted once per request. Requests revert atomically if estimated

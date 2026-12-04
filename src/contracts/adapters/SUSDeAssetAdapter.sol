@@ -33,6 +33,8 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
 
     function requestRedeem(uint256 shares) external onlyARM returns (uint256, uint256) {
         require(shares > 0, "Adapter: zero shares");
+        uint256 maxShares = susde.convertToShares(MAX_USDE_PER_REQUEST);
+        if (shares > maxShares) shares = maxShares;
         if (susde.cooldownDuration() == 0) {
             OZERC20(address(susde)).safeTransferFrom(arm, address(this), shares);
             uint256 beforeBalance = usde.balanceOf(address(this));
