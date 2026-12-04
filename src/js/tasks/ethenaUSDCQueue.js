@@ -46,6 +46,7 @@ const context = async (options) => {
     susde: new Contract(
       mainnet.sUSDe,
       [
+        "function cooldownDuration() view returns (uint24)",
         "function cooldowns(address) view returns (uint104 cooldownEnd,uint152 underlyingAmount)",
       ],
       signer,
@@ -109,8 +110,12 @@ const settleRequest = async (ctx, id) => {
   if (request.shares === 0n || (await ctx.adapter.orderExecuted(id))) return;
   let block = await ctx.provider.getBlock("latest");
   if (request.unstaker !== ZeroAddress) {
-    const cooldown = await ctx.susde.cooldowns(request.unstaker);
-    if (BigInt(block.timestamp) < cooldown.cooldownEnd) {
+    const blockTag = { blockTag: block.number };
+    const cooldown = await ctx.susde.cooldowns(request.unstaker, blockTag);
+    if (
+      BigInt(block.timestamp) < cooldown.cooldownEnd &&
+      (await ctx.susde.cooldownDuration(blockTag)) > 0n
+    ) {
       ctx.log(`Ethena request ${id} is still cooling down`);
       return;
     }

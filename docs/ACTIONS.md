@@ -133,7 +133,7 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 | Action                     | Cron          | Description                                                                         |
 | -------------------------- | ------------- | ----------------------------------------------------------------------------------- |
 | `autoRequestUSDCWithdraw`  | `14 * * * *`  | Submit Paxos redemptions by default. Queue Ethena redemptions when selected.        |
-| `settleUSDCEthenaWithdraw` | Not scheduled | Release matured sUSDe cooldowns and authorize and submit Ethena RFQs.               |
+| `settleUSDCEthenaWithdraw` | Not scheduled | Release eligible sUSDe cooldowns and authorize and submit Ethena RFQs.              |
 | `autoClaimUSDCWithdraw`    | `44 * * * *`  | Claim settled Paxos redemptions by default. Claim Ethena redemptions when selected. |
 | `collectUSDCFees`          | `50 23 * * *` | Collect fees from USDC ARM                                                          |
 | `allocateUSDC`             | `26 * * * *`  | Allocate liquidity for USDC ARM                                                     |

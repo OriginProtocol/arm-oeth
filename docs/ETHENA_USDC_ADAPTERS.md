@@ -13,9 +13,9 @@ USDC has 6. Register USDe with `peggedToLiquidityAsset=true` and sUSDe with
    positive duration it creates an isolated `EthenaUnstaker` and starts a native
    cooldown; subsequent requests cannot extend earlier cooldowns.
 2. For a native cooldown, the adapter operator calls `claimUnstake(requestId)`
-   after maturity. This moves the underlying USDe into the adapter. Existing
-   cooldowns still require their original maturity even if cooldowns are later
-   disabled. Zero-day requests skip this step.
+   when it matures or immediately if Ethena turns cooldowns off by setting the
+   duration to zero. This moves the underlying USDe into the adapter. Zero-day
+   requests skip this step.
 3. Obtain a USDC/USDe redemption RFQ for the request's **entire** `usdeAmount`,
    using the adapter proxy as both benefactor and beneficiary. The operator calls
    `authorizeOrder(requestId, order)` with the exact RFQ order. The adapter checks
@@ -130,7 +130,7 @@ pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
   `--min-amount` (default 100) and `--threshold-amount`
   (default 1000) are in base-token units; USDe/sUSDe amounts have 18 decimals and
   available USDC liquidity has 6. sUSDe selects its current cooldown mode on-chain.
-- **Settlement:** releases matured sUSDe cooldowns, gets a USDC/USDe RFQ for each
+- **Settlement:** releases eligible sUSDe cooldowns, gets a USDC/USDe RFQ for each
   whole request, validates its addresses, exact amount and fee bound, confirms
   `authorizeOrder`, then submits that exact order with EIP-1271 to Ethena's API.
   `--max-requests` defaults to 20 inspected requests per adapter per run;
