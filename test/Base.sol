@@ -16,7 +16,7 @@ import {OriginAssetAdapter} from "contracts/adapters/OriginAssetAdapter.sol";
 import {WrappedOriginAssetAdapter} from "contracts/adapters/WrappedOriginAssetAdapter.sol";
 import {CapManager} from "contracts/CapManager.sol";
 import {ZapperLidoARM} from "contracts/ZapperLidoARM.sol";
-import {MorphoMarket} from "contracts/markets/MorphoMarket.sol";
+import {Abstract4626MarketWrapper} from "contracts/markets/Abstract4626MarketWrapper.sol";
 
 // Interfaces
 import {IERC20} from "contracts/Interfaces.sol";
@@ -51,7 +51,7 @@ abstract contract Base_Test_ is Test {
     OriginAssetAdapter public originAssetAdapter;
     WrappedOriginAssetAdapter public wrappedOriginAssetAdapter;
     CapManager public capManager;
-    MorphoMarket public morphoMarket;
+    Abstract4626MarketWrapper public morphoMarket;
     ZapperLidoARM public zapperLidoARM;
 
     IERC20 public usde;
