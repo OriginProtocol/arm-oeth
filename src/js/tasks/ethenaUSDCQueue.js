@@ -74,8 +74,9 @@ const requestForContext = async (
         });
   if (!amount) return;
   const requestRedeem = ctx.arm.requestBaseAssetRedeem;
+  let sharesRequested;
   try {
-    await requestRedeem.staticCall(ctx.baseAddress, amount);
+    [sharesRequested] = await requestRedeem.staticCall(ctx.baseAddress, amount);
   } catch (error) {
     if (
       options.amount !== undefined ||
@@ -93,7 +94,7 @@ const requestForContext = async (
     return;
   }
   ctx.log(
-    `Requesting ${formatUnits(amount, 18)} ${ctx.baseSymbol} into the USDC adapter`,
+    `Requesting an estimated ${formatUnits(sharesRequested, 18)} ${ctx.baseSymbol} into the USDC adapter`,
   );
   await ctx.confirm(
     await requestRedeem(ctx.baseAddress, amount),

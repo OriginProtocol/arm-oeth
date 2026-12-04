@@ -144,8 +144,9 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 Request and claim default to `--bases PYUSD,USDG`. Use `--bases USDE,SUSDE` to
 opt in to Ethena or `--bases all` to discover all supported registered bases.
-For Ethena, the claim action's `--max-requests` defaults to 20 whole FIFO
-requests per adapter. Run settlement between request and claim. See the
+The Ethena adapters cap each withdrawal request at 10 million underlying USDe.
+The claim action's `--max-requests` defaults to 20 whole FIFO requests per
+Ethena adapter. Run settlement between request and claim. See the
 [Ethena rollout and scheduling instructions](ETHENA_USDC_ADAPTERS.md#talos-withdrawal-actions).
 
 The settlement action accepts the following flags.

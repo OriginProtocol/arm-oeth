@@ -24,6 +24,7 @@ contract USDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
 
     function requestRedeem(uint256 shares) external onlyARM returns (uint256, uint256) {
         require(shares > 0, "Adapter: zero shares");
+        if (shares > MAX_USDE_PER_REQUEST) shares = MAX_USDE_PER_REQUEST;
         uint256 amount = _roundRFQAmount(shares);
         OZERC20(address(usde)).safeTransferFrom(arm, address(this), amount);
         return _queue(amount, amount, address(0));

@@ -266,6 +266,7 @@ test("request amounts use 18-decimal shares and liquidity thresholds use 6-decim
   };
   ctx.arm.requestBaseAssetRedeem.staticCall = async (base, shares) => {
     calls.push({ simulated: shares, base });
+    return [shares, 0n];
   };
   await requestForContext(ctx, { amount: "123.456789012345678901" });
   assert.equal(calls[0].simulated, 123456789012345678901n);
@@ -314,6 +315,27 @@ test("request amounts use 18-decimal shares and liquidity thresholds use 6-decim
     requestForContext(ctx, {}, async () => 1n),
     rpcError,
   );
+});
+
+test("automatic request logs the capped share amount from simulation", async () => {
+  const { ctx } = fixture();
+  ctx.baseSymbol = "USDE";
+  const requested = 12_000_000n * 10n ** 18n;
+  const capped = 10_000_000n * 10n ** 18n;
+  const messages = [];
+  ctx.log = (message) => messages.push(message);
+  ctx.arm.requestBaseAssetRedeem = Object.assign(
+    async (base, shares) => {
+      assert.equal(base, ctx.baseAddress);
+      assert.equal(shares, requested);
+      return { name: "request" };
+    },
+    { staticCall: async () => [capped, 0n] },
+  );
+  await requestForContext(ctx, {}, async () => requested);
+  assert.deepEqual(messages, [
+    "Requesting an estimated 10000000.0 USDE into the USDC adapter",
+  ]);
 });
 
 test("unsafe, mismatched or excessive-fee RFQs are rejected before authorization", async () => {

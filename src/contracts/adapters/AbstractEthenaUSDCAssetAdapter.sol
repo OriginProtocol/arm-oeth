@@ -16,6 +16,8 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
     uint256 internal constant USDE_SCALE = 1e12;
     uint256 internal constant MAX_EXPECTED_REDEEM_GAS_USDC = 10e6;
+    /// @notice Maximum underlying per redemption request. 10_000_000e18 = 10 million USDe.
+    uint256 public constant MAX_USDE_PER_REQUEST = 10_000_000e18;
     address public immutable arm;
     IERC20 public immutable usde;
     IERC20 public immutable usdc;
@@ -217,6 +219,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
     /// @dev Ethena truncates RFQ amounts to nine significant digits, e.g. 1,000.123459 to 1,000.12345 USDe.
     function _roundRFQAmount(uint256 amount) internal pure returns (uint256) {
+        require(amount <= MAX_USDE_PER_REQUEST, "Adapter: USDe amount exceeds request cap");
         uint256 magnitude = Math.log10(amount);
         if (magnitude < 9) return amount;
         uint256 unit = 10 ** (magnitude - 8);

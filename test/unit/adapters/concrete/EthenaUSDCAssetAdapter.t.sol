@@ -4,7 +4,7 @@ pragma solidity ^0.8.36;
 import {Test} from "forge-std/Test.sol";
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {MockERC20} from "@solmate/test/utils/mocks/MockERC20.sol";
-import {IEthenaMinting} from "contracts/Interfaces.sol";
+import {IERC20, IEthenaMinting} from "contracts/Interfaces.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
 import {Proxy} from "contracts/Proxy.sol";
 import {OwnableOperable} from "contracts/OwnableOperable.sol";
@@ -523,6 +523,40 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         vm.expectRevert("Adapter: amount too small");
         arm.requestBaseAssetRedeem(address(usde), 1e12 - 1);
         assertEq(usde.balanceOf(address(arm)), 1e12 - 1);
+    }
+
+    function test_CapsUnderlyingUSDeAndLeavesExcessInARM_AllModes() public {
+        uint256 cap = 10_000_000e18;
+        uint256 offeredShares = 12_000_000e18;
+        usde.mint(address(susde), 2 * cap);
+        for (uint256 mode; mode < 3; ++mode) {
+            AbstractEthenaUSDCAssetAdapter adapter =
+                mode == 0 ? AbstractEthenaUSDCAssetAdapter(address(usdeAdapter)) : susdeAdapter;
+            address base = mode == 0 ? address(usde) : address(susde);
+            if (mode == 0) {
+                usde.mint(address(arm), offeredShares);
+            } else {
+                susde.setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
+                susde.mint(address(arm), offeredShares);
+            }
+            uint256 balanceBefore = IERC20(base).balanceOf(address(arm));
+            uint256 adapterUSDeBefore = usde.balanceOf(address(adapter));
+            uint256 id = adapter.totalRequests();
+            (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(base, offeredShares);
+            assertEq(requested, mode == 0 ? cap : 8_000_000e18);
+            assertEq(expected, 10_000_000e6);
+            assertEq(IERC20(base).balanceOf(address(arm)), balanceBefore - requested);
+            assertEq(adapter.totalRequests(), id + 1);
+            (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
+            assertEq(queuedShares, requested);
+            assertEq(queuedAmount, cap);
+            if (mode == 2) {
+                assertEq(usde.balanceOf(address(adapter)), adapterUSDeBefore);
+                vm.warp(block.timestamp + 1 days);
+                susdeAdapter.claimUnstake(id);
+            }
+            assertEq(usde.balanceOf(address(adapter)), adapterUSDeBefore + cap);
+        }
     }
 
     function test_RoundsRFQAmountAndReturnsRemainder_AllModes() public {
