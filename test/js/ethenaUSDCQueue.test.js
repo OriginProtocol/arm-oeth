@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { Interface, ZeroAddress, ZeroHash, keccak256 } = require("ethers");
 const { mainnet } = require("../../src/js/utils/addresses");
+const { getArmBaseSymbols } = require("../../src/js/utils/arm");
 const { runForBases } = require("../../src/js/utils/priceActionUtils");
 const {
   ADAPTER_ABI,
@@ -200,6 +201,38 @@ test("USDC withdrawal routing defaults to Paxos and supports explicit Ethena bas
   await assert.rejects(
     usdcWithdrawBases({ arm, bases: "PYUSD", ethenaOnly: true }),
     /Unsupported/,
+  );
+});
+
+test("USDC discovery propagates call failures while legacy discovery can fall back", async () => {
+  for (const code of ["CALL_EXCEPTION", "BAD_DATA"]) {
+    const failure = Object.assign(new Error("getBaseAssets failed"), { code });
+    const arm = {
+      getBaseAssets: async () => {
+        throw failure;
+      },
+    };
+    await assert.rejects(
+      usdcWithdrawBases({ arm, bases: "all" }),
+      (error) => error === failure,
+    );
+    await assert.rejects(
+      usdcWithdrawBases({ arm, ethenaOnly: true }),
+      (error) => error === failure,
+    );
+    assert.deepEqual(await usdcWithdrawBases({ arm }), ["PYUSD", "USDG"]);
+    assert.deepEqual(await getArmBaseSymbols({ arm, armName: "USDC" }), [
+      "PYUSD",
+    ]);
+  }
+  await assert.rejects(
+    usdcWithdrawBases({ arm: {}, bases: "all" }),
+    /does not expose getBaseAssets/,
+  );
+  const emptyArm = { getBaseAssets: async () => [] };
+  assert.deepEqual(
+    await usdcWithdrawBases({ arm: emptyArm, bases: "all" }),
+    [],
   );
 });
 

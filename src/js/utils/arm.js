@@ -117,7 +117,13 @@ const symbolForAddress = async (address) => {
   return address;
 };
 
-const getArmBaseSymbols = async ({ arm, armName, base, blockTag }) => {
+const getArmBaseSymbols = async ({
+  arm,
+  armName,
+  base,
+  blockTag,
+  allowLegacyFallback = true,
+}) => {
   const requestedBaseSymbol = normalizeBaseSymbol(base);
   if (requestedBaseSymbol) return [requestedBaseSymbol];
 
@@ -126,12 +132,15 @@ const getArmBaseSymbols = async ({ arm, armName, base, blockTag }) => {
     try {
       const opts = blockTag === undefined ? [] : [{ blockTag }];
       const baseAssetAddresses = await arm.getBaseAssets(...opts);
-      if (baseAssetAddresses.length > 0) {
+      if (baseAssetAddresses.length > 0 || !allowLegacyFallback) {
         return Promise.all(baseAssetAddresses.map(symbolForAddress));
       }
     } catch (err) {
-      if (!isMissingSelectorOrBareRevertError(err)) throw err;
+      if (!allowLegacyFallback || !isMissingSelectorOrBareRevertError(err))
+        throw err;
     }
+  } else if (!allowLegacyFallback) {
+    throw new Error(`${armName} ARM does not expose getBaseAssets`);
   }
 
   return [defaultBaseSymbol(armName)];
