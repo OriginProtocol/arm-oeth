@@ -69,17 +69,6 @@ interface IAssetAdapter {
         returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived);
 }
 
-interface IAssetAdapterWithUnwind is IAssetAdapter {
-    /// @notice Unwind the unexecuted FIFO head and return its underlying to the ARM.
-    /// @param expectedRequestId FIFO head observed by the caller.
-    /// @param expectedOrderHash Current authorization hash, or zero if no order is authorized.
-    /// @return returnedAsset Registered base asset returned to the ARM.
-    /// @return assetsExpected Expected liquidity assets recorded when the request was opened.
-    function unwindRedeem(uint256 expectedRequestId, bytes32 expectedOrderHash)
-        external
-        returns (address returnedAsset, uint128 assetsExpected);
-}
-
 interface LegacyAMM {
     function transferToken(address tokenOut, address to, uint256 amount) external;
 }

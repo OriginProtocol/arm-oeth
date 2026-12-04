@@ -3,6 +3,7 @@ import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
 import { mainnet } from "../../utils/addresses";
+import { ADAPTER_ABI } from "../../utils/ethenaUSDC";
 import { logTxDetails } from "../../utils/txLogger";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
@@ -40,11 +41,15 @@ action({
 
     const baseAddress = base === "USDE" ? mainnet.USDe : mainnet.sUSDe;
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
-    const tx = await arm.unwindBaseAssetRedeem(
-      baseAddress,
+    const { adapter: adapterAddress } = await arm.baseAssetConfigs(baseAddress);
+    if (adapterAddress === ethers.ZeroAddress)
+      throw new Error(`${base} is not registered on the USDC ARM`);
+    const adapter = new ethers.Contract(adapterAddress, ADAPTER_ABI, signer);
+    const command = await adapter.encodeUnwindClaim(
       ethers.getUint(args.requestId),
       args.orderHash,
     );
-    await logTxDetails(tx, "unwindBaseAssetRedeem");
+    const tx = await arm.claimBaseAssetRedeem(baseAddress, command);
+    await logTxDetails(tx, "unwindUSDCEthenaWithdraw");
   },
 });

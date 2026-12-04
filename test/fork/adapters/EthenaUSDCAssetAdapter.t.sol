@@ -24,6 +24,8 @@ interface IEthenaAdmin {
 /// @notice Executes against real mainnet USDe, sUSDe and EthenaMinting code. Whitelisting and
 ///         privileged relayer execution are impersonated locally; no API calls or live orders are sent.
 contract Fork_EthenaUSDCAssetAdapter_Test is Test {
+    address internal constant LIVE_USDC_ARM = 0x9E3A7026E5767F2d7Ff5e83b0ed011005f45a170;
+
     struct ARMFlow {
         MultiAssetARM arm;
         AbstractEthenaUSDCAssetAdapter adapter;
@@ -90,7 +92,6 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     function test_DeploymentScript_RegistersAssetsWithZeroLimits() public {
         (MultiAssetARM arm, Resolver resolver, $045_DeployUSDCEthenaAdaptersScript deployment) = _deployARMAdapters();
         deployment.runFork(); // Registration remains idempotent on replay.
-        assertEq(Proxy(payable(address(arm))).implementation(), resolver.resolve("USDC_ARM_IMPL"));
         _checkRegistration(
             arm,
             Mainnet.USDE,
@@ -109,16 +110,23 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         _checkInitiallyDisabledSwaps(arm, IERC20(Mainnet.SUSDE));
     }
 
-    function test_DeploymentUpgrade_OperatorCanUnwindEthenaHead() public {
+    function test_OperatorCanUnwindEthenaHeadWithExistingARMImplementation() public {
+        address existingImplementation = Proxy(payable(LIVE_USDC_ARM)).implementation();
         (MultiAssetARM arm, Resolver resolver,) = _deployARMAdapters();
+        assertEq(Proxy(payable(address(arm))).implementation(), existingImplementation);
         address operator = arm.operator();
         AbstractEthenaUSDCAssetAdapter adapter =
             AbstractEthenaUSDCAssetAdapter(resolver.resolve("USDC_ARM_USDE_ADAPTER"));
+        uint256 command = adapter.encodeUnwindClaim(0, bytes32(0));
         deal(Mainnet.USDE, address(arm), 1_000e18);
         vm.startPrank(operator);
         arm.requestBaseAssetRedeem(Mainnet.USDE, 1_000e18);
-        arm.unwindBaseAssetRedeem(Mainnet.USDE, 0, bytes32(0));
+        (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived) =
+            arm.claimBaseAssetRedeem(Mainnet.USDE, command);
         vm.stopPrank();
+        assertEq(sharesClaimed, 1_000e18);
+        assertEq(assetsExpected, 999e6);
+        assertEq(assetsReceived, 0);
         assertEq(IERC20(Mainnet.USDE).balanceOf(address(arm)), 1_000e18);
         assertEq(adapter.nextPendingIndex(), 1);
         (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(Mainnet.USDE);
@@ -132,11 +140,10 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         resolver = Resolver(address(uint160(uint256(keccak256("Resolver")))));
         vm.etch(address(resolver), address(new Resolver()).code);
         resolver.setState(State.FORK_TEST);
-        address armAddress = 0x9E3A7026E5767F2d7Ff5e83b0ed011005f45a170;
-        resolver.addContract("USDC_ARM", armAddress);
+        resolver.addContract("USDC_ARM", LIVE_USDC_ARM);
         deployment = new $045_DeployUSDCEthenaAdaptersScript();
         deployment.run();
-        arm = MultiAssetARM(payable(armAddress));
+        arm = MultiAssetARM(payable(LIVE_USDC_ARM));
     }
 
     function _checkRegistration(

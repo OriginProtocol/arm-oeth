@@ -10,7 +10,7 @@ import {SUSDeAssetAdapter} from "contracts/adapters/SUSDeAssetAdapter.sol";
 import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s.sol";
 
 /// @notice Deploy USDe and sUSDe adapters for the USDC ARM. Each proxy needs Ethena whitelisting.
-/// @dev The ARM owner's upgrade and registration transactions are simulated in _fork(). Both swap limits start at zero.
+/// @dev The ARM owner's registration transactions are simulated in _fork(). Both swap limits start at zero.
 ///      Deployment does not migrate funds or disable the legacy Ethena ARM.
 contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_DeployUSDCEthenaAdaptersScript") {
     /// @dev Maximum RFQ discount including gas: 10 = 0.1%. Owner can tune this before activation.
@@ -22,12 +22,7 @@ contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_Deploy
 
     function _execute() internal override {
         address arm = resolver.resolve("USDC_ARM");
-        MultiAssetARM current = MultiAssetARM(payable(arm));
-        MultiAssetARM implementation = new MultiAssetARM(
-            current.liquidityAsset(), current.claimDelay(), current.minSharesToRedeem(), current.allocateThreshold()
-        );
-        _recordDeployment("USDC_ARM_IMPL", address(implementation));
-        address owner = current.owner();
+        address owner = MultiAssetARM(payable(arm)).owner();
         address usdeImpl = address(new USDeAssetAdapter(arm, Mainnet.USDE, Mainnet.USDC, Mainnet.ETHENA_MINTING));
         _deployAdapter("USDC_ARM_USDE_ADAPTER", usdeImpl, owner);
         address susdeImpl =
@@ -51,12 +46,6 @@ contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_Deploy
 
     function _fork() internal override {
         MultiAssetARM arm = MultiAssetARM(payable(resolver.resolve("USDC_ARM")));
-        Proxy proxy = Proxy(payable(address(arm)));
-        address implementation = resolver.resolve("USDC_ARM_IMPL");
-        if (proxy.implementation() != implementation) {
-            vm.prank(proxy.owner());
-            proxy.upgradeTo(implementation);
-        }
         _register(arm, Mainnet.USDE, resolver.resolve("USDC_ARM_USDE_ADAPTER"), true);
         _register(arm, Mainnet.SUSDE, resolver.resolve("USDC_ARM_SUSDE_ADAPTER"), false);
     }

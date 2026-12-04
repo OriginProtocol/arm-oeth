@@ -5,18 +5,19 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {SafeERC20, IERC20 as OZERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
-import {IAssetAdapterWithUnwind, IERC20, IEthenaMinting} from "../Interfaces.sol";
+import {IAssetAdapter, IERC20, IEthenaMinting} from "../Interfaces.sol";
+import {MultiAssetARM} from "../MultiAssetARM.sol";
 import {OwnableOperable} from "../OwnableOperable.sol";
 
 /// @notice Shared FIFO settlement of USDe into USDC through Ethena's whitelisted mint/redeem service.
 /// @dev The operator approves an exact RFQ order on-chain. Ethena's REDEEMER_ROLE relayer executes it
 ///      using EIP1271, then the ARM claims USDC. Each adapter proxy must be whitelisted by Ethena.
-abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapterWithUnwind, IERC1271, OwnableOperable {
+abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOperable {
     using SafeERC20 for OZERC20;
 
     uint256 internal constant USDE_SCALE = 1e12;
     uint256 internal constant MAX_EXPECTED_REDEEM_GAS_USDC = 10e6;
+    uint256 private constant UNWIND_CLAIM_FLAG = 1 << 255;
     /// @notice Maximum underlying per redemption request. 10_000_000e18 = 10 million USDe.
     uint256 public constant MAX_USDE_PER_REQUEST = 10_000_000e18;
     address public immutable arm;
@@ -64,7 +65,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     }
 
     event RedeemRequested(uint256 indexed requestId, uint256 shares, uint256 assetsExpected);
-    event RedeemUnwound(uint256 indexed requestId, uint256 usdeAmount, uint128 assetsExpected);
+    event RedeemUnwound(uint256 indexed requestId, uint256 usdeAmount, uint256 assetsExpected);
     event OrderAuthorized(
         uint256 indexed requestId,
         bytes32 indexed orderHash,
@@ -198,12 +199,14 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     }
 
     /// @notice Claim exact whole FIFO requests after Ethena has burned USDe and settled USDC.
+    /// @dev A value from encodeUnwindClaim uses the same ARM claim accounting to unwind an unexecuted head.
     function redeem(uint256 shares)
         external
         onlyARM
         returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
     {
         require(shares > 0, "Adapter: zero shares");
+        if ((shares & UNWIND_CLAIM_FLAG) != 0) return _unwindHead(shares);
         uint256 cursor = nextPendingIndex;
         while (cursor < totalRequests && sharesClaimed < shares) {
             Request storage request = requests[cursor];
@@ -220,27 +223,41 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         OZERC20(address(usdc)).safeTransfer(arm, assetsReceived);
     }
 
-    /// @inheritdoc IAssetAdapterWithUnwind
-    function unwindRedeem(uint256 expectedRequestId, bytes32 expectedOrderHash)
-        external
-        onlyARM
-        returns (address returnedAsset, uint128 assetsExpected)
-    {
-        require(
-            expectedRequestId == nextPendingIndex && expectedRequestId < totalRequests, "Adapter: FIFO head changed"
-        );
-        Request storage request = requests[expectedRequestId];
-        require(request.orderHash == expectedOrderHash, "Adapter: order changed");
-        if (expectedOrderHash != bytes32(0)) _revokeOrder(expectedRequestId, request);
-        _prepareUnwind(expectedRequestId, request);
+    /// @notice Encode an unwind command for the shares argument of ARM.claimBaseAssetRedeem.
+    /// @param expectedRequestId FIFO head observed by the operator.
+    /// @param expectedOrderHash Current authorization hash, or zero if no order is authorized.
+    function encodeUnwindClaim(uint256 expectedRequestId, bytes32 expectedOrderHash) public view returns (uint256) {
+        return UNWIND_CLAIM_FLAG | uint256(keccak256(abi.encode(address(this), expectedRequestId, expectedOrderHash)));
+    }
 
+    function _unwindHead(uint256 command)
+        internal
+        returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
+    {
+        uint256 id = nextPendingIndex;
+        require(id < totalRequests, "Adapter: no FIFO head");
+        Request storage request = requests[id];
+        require(command == encodeUnwindClaim(id, request.orderHash), "Adapter: head or order changed");
+        _requireRegisteredUSDe();
+        if (request.orderHash != bytes32(0)) _revokeOrder(id, request);
+        _prepareUnwind(id, request);
+
+        sharesClaimed = request.shares;
+        assetsExpected = request.assetsExpected;
         uint256 amountReturned = request.usdeAmount;
-        assetsExpected = SafeCast.toUint128(request.assetsExpected);
-        delete requests[expectedRequestId];
-        nextPendingIndex = expectedRequestId + 1;
-        returnedAsset = address(usde);
-        OZERC20(returnedAsset).safeTransfer(arm, amountReturned);
-        emit RedeemUnwound(expectedRequestId, amountReturned, assetsExpected);
+        delete requests[id];
+        nextPendingIndex = id + 1;
+        OZERC20(address(usde)).safeTransfer(arm, amountReturned);
+        emit RedeemUnwound(id, amountReturned, assetsExpected);
+        return (sharesClaimed, assetsExpected, 0);
+    }
+
+    function _requireRegisteredUSDe() internal view {
+        address[] memory bases = MultiAssetARM(payable(arm)).getBaseAssets();
+        for (uint256 i; i < bases.length; ++i) {
+            if (bases[i] == address(usde)) return;
+        }
+        revert("Adapter: USDe not registered");
     }
 
     function _prepareUnwind(uint256, Request storage request) internal virtual {
