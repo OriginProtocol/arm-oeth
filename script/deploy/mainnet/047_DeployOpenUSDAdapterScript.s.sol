@@ -35,8 +35,8 @@ contract $047_DeployOpenUSDAdapterScript is AbstractDeployScript("047_DeployOpen
     uint256 internal constant CROSS_PRICE = 1e36;
     /// @dev 0.998e36 = ARM pays 0.998 USDC per Open USD bought from traders (must stay below cross).
     uint256 internal constant BUY_PRICE = 0.998e36;
-    /// @dev 1e36 = ARM charges 1 USDC per Open USD sold to traders (must stay at/above cross).
-    uint256 internal constant SELL_PRICE = 1e36;
+    /// @dev 1.01e36 = ARM charges 1.01 USDC per Open USD, 100 bps above parity.
+    uint256 internal constant SELL_PRICE = 1.01e36;
 
     function _execute() internal override {
         address usdcARM = resolver.resolve("USDC_ARM");
