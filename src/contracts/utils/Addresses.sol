@@ -33,6 +33,8 @@ library Mainnet {
     address public constant SUSDE = 0x9D39A5DE30e57443BfF2A8307A4256c8797A3497;
     address public constant SIUSD = 0xDBDC1Ef57537E34680B898E1FEBD3D68c7389bCB;
     address public constant PYUSD = 0x6c3ea9036406852006290770BEdFcAbA0e23A0e8;
+    /// @dev Open Standard's Open USD, issued by Bridge. Not Origin Dollar, which is `OUSD` above.
+    address public constant OPEN_USD = 0x9f6F3991D525015a6F8CaF062C83b62fD3AC4436;
     // Tokens
     address public constant MORPHO = 0x58D97B57BB95320F9a05dC918Aef65434969c2B2;
 
@@ -58,6 +60,11 @@ library Mainnet {
     // Placeholder Paxos deposit address the Stables ARM adapters redeem to.
     // TODO: replace with the real Paxos deposit address once Paxos provides it.
     address public constant PAXOS_RECIPIENT = 0x000000000000000000000000000000000000dEaD;
+
+    // Bridge
+    // Placeholder Bridge liquidation address the Open USD adapter redeems to.
+    // TODO: replace with the real liquidation address once it is created via the Bridge API.
+    address public constant BRIDGE_LIQUIDATION_ADDRESS = 0x000000000000000000000000000000000000dEaD;
 }
 
 library Holesky {

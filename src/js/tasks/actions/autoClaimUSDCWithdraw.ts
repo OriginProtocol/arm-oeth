@@ -2,20 +2,21 @@ import { ethers } from "ethers";
 import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
-import { claimPaxosWithdrawals } from "../paxosQueue";
+import { claimIssuerWithdrawals } from "../issuerQueue";
 import { runForBases } from "../../utils/priceActionUtils";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "autoClaimUSDCWithdraw",
-  description: "Claim USDC settled by Paxos redemptions for the USDC ARM",
+  description:
+    "Claim USDC settled by Paxos and Bridge redemptions for the USDC ARM",
   chains: [1],
   params: (t) =>
     t
       .addOptionalParam(
         "bases",
-        "Comma-separated list of base assets to claim withdrawals for.",
+        "Comma-separated list of base assets to claim withdrawals for. Add OPENUSD once Open USD is live on the USDC ARM.",
         "PYUSD,USDG",
         types.string,
       )
@@ -28,11 +29,11 @@ action({
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
 
-    log.info("Claiming USDC ARM withdrawals settled by Paxos");
+    log.info("Claiming USDC ARM withdrawals settled by Paxos and Bridge");
     await runForBases({
       bases: String(args.bases).split(","),
       actionName: "Claiming withdrawals",
-      fn: claimPaxosWithdrawals,
+      fn: claimIssuerWithdrawals,
       options: {
         signer,
         arm,

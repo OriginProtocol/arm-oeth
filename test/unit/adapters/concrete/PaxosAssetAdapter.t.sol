@@ -5,6 +5,7 @@ pragma solidity ^0.8.36;
 import {Test} from "forge-std/Test.sol";
 
 // Contracts
+import {AbstractOffchainIssuerAssetAdapter} from "contracts/adapters/AbstractOffchainIssuerAssetAdapter.sol";
 import {PaxosAssetAdapter} from "contracts/adapters/PaxosAssetAdapter.sol";
 import {Proxy} from "contracts/Proxy.sol";
 import {Ownable} from "contracts/Ownable.sol";
@@ -31,10 +32,10 @@ contract Unit_PaxosAssetAdapter_Test is Test {
 
     uint256 internal constant ARM_PYUSD_BALANCE = 5_000e6;
 
-    event PaxosRecipientUpdated(address indexed paxosRecipient);
-    event PaxosRedeemRequested(uint256 shares, uint256 assetsExpected);
-    event PaxosRedeemSubmitted(bytes32 indexed paxosRedemptionId, uint256 shares, address indexed paxosRecipient);
-    event PaxosRedeemClaimed(uint256 shares, uint256 assetsExpected, uint256 assetsReceived);
+    event RecipientUpdated(address indexed recipient);
+    event RedeemRequested(uint256 shares, uint256 assetsExpected);
+    event RedeemSubmitted(bytes32 indexed redemptionId, uint256 shares, address indexed recipient);
+    event RedeemClaimed(uint256 shares, uint256 assetsExpected, uint256 assetsReceived);
     event ExcessLiquidityRecovered(address indexed to, uint256 amount);
 
     function setUp() public {
@@ -76,7 +77,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
 
     function test_Constructor_RevertWhen_DecimalsMismatch() public {
         MockERC20 dai = new MockERC20("Dai Stablecoin", "DAI", 18);
-        vm.expectRevert(PaxosAssetAdapter.DecimalsMismatch.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.DecimalsMismatch.selector);
         new PaxosAssetAdapter(arm, address(pyusd), address(dai));
     }
 
@@ -96,7 +97,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         Proxy proxy = new Proxy();
 
         vm.expectEmit(true, false, false, true);
-        emit PaxosRecipientUpdated(paxosRecipient);
+        emit RecipientUpdated(paxosRecipient);
         proxy.initialize(
             address(impl),
             governor,
@@ -114,7 +115,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         Proxy proxy = new Proxy();
 
         // The Paxos recipient is mandatory: initializing with `address(0)` reverts with
-        // `InvalidPaxosRecipient`. The proxy swallows the delegatecall revert data (`require(success)`),
+        // `InvalidRecipient`. The proxy swallows the delegatecall revert data (`require(success)`),
         // so we can only assert that initialization reverts.
         vm.expectRevert();
         proxy.initialize(
@@ -151,25 +152,25 @@ contract Unit_PaxosAssetAdapter_Test is Test {
     //////////////////////////////////////////////////////
     function test_RequestRedeem_RevertWhen_NotARM() public {
         vm.prank(alice);
-        vm.expectRevert(PaxosAssetAdapter.OnlyARM.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.OnlyARM.selector);
         adapter.requestRedeem(100e6);
     }
 
     function test_RequestRedeem_RevertWhen_ZeroShares() public {
         vm.prank(arm);
-        vm.expectRevert(PaxosAssetAdapter.ZeroShares.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.ZeroShares.selector);
         adapter.requestRedeem(0);
     }
 
     function test_Redeem_RevertWhen_NotARM() public {
         vm.prank(alice);
-        vm.expectRevert(PaxosAssetAdapter.OnlyARM.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.OnlyARM.selector);
         adapter.redeem(100e6);
     }
 
     function test_Redeem_RevertWhen_ZeroShares() public {
         vm.prank(arm);
-        vm.expectRevert(PaxosAssetAdapter.ZeroShares.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.ZeroShares.selector);
         adapter.redeem(0);
     }
 
@@ -181,7 +182,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
 
     function test_SubmitPaxosRedeem_RevertWhen_ZeroShares() public {
         vm.prank(operator);
-        vm.expectRevert(PaxosAssetAdapter.ZeroShares.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.ZeroShares.selector);
         adapter.submitPaxosRedeem(0, bytes32("id"));
     }
 
@@ -198,7 +199,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
 
     function test_SetPaxosRecipient_RevertWhen_ZeroAddress() public {
         vm.prank(governor);
-        vm.expectRevert(PaxosAssetAdapter.InvalidPaxosRecipient.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.InvalidRecipient.selector);
         adapter.setPaxosRecipient(address(0));
     }
 
@@ -206,11 +207,29 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         address newRecipient = makeAddr("newRecipient");
 
         vm.expectEmit(true, false, false, true, address(adapter));
-        emit PaxosRecipientUpdated(newRecipient);
+        emit RecipientUpdated(newRecipient);
         vm.prank(governor);
         adapter.setPaxosRecipient(newRecipient);
 
         assertEq(adapter.paxosRecipient(), newRecipient, "paxosRecipient updated");
+    }
+
+    //////////////////////////////////////////////////////
+    /// --- settlement fee
+    //////////////////////////////////////////////////////
+    function test_SettlementFee_IsZero() public view {
+        assertEq(adapter.settlementFee(), 0, "Paxos settles 1:1");
+    }
+
+    function test_SetSettlementFee_RevertsOnPaxos() public {
+        // Paxos settles 1:1, so even the owner can't set a fee.
+        vm.prank(governor);
+        vm.expectRevert(PaxosAssetAdapter.SettlementFeeNotSupported.selector);
+        adapter.setSettlementFee(10);
+
+        vm.prank(alice);
+        vm.expectRevert(Ownable.OnlyOwner.selector);
+        adapter.setSettlementFee(10);
     }
 
     //////////////////////////////////////////////////////
@@ -220,7 +239,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         uint256 shares = 500e6;
 
         vm.expectEmit(false, false, false, true, address(adapter));
-        emit PaxosRedeemRequested(shares, shares);
+        emit RedeemRequested(shares, shares);
         vm.prank(arm);
         (uint256 sharesRequested, uint256 assetsExpected) = adapter.requestRedeem(shares);
 
@@ -258,7 +277,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         adapter.requestRedeem(shares);
 
         vm.expectEmit(true, true, false, true, address(adapter));
-        emit PaxosRedeemSubmitted(redemptionId, shares, paxosRecipient);
+        emit RedeemSubmitted(redemptionId, shares, paxosRecipient);
         vm.prank(operator);
         adapter.submitPaxosRedeem(shares, redemptionId);
 
@@ -300,7 +319,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         adapter.requestRedeem(100e6);
 
         vm.prank(operator);
-        vm.expectRevert(PaxosAssetAdapter.RedeemAmountTooHigh.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.RedeemAmountTooHigh.selector);
         adapter.submitPaxosRedeem(100e6 + 1, bytes32("id"));
     }
 
@@ -316,7 +335,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         assertEq(adapter.paxosRecipient(), address(0), "recipient forced to zero");
 
         vm.prank(operator);
-        vm.expectRevert(PaxosAssetAdapter.PaxosRecipientNotConfigured.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.RecipientNotConfigured.selector);
         adapter.submitPaxosRedeem(100e6, bytes32("id"));
     }
 
@@ -334,7 +353,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         usdc.mint(address(adapter), shares);
 
         vm.expectEmit(false, false, false, true, address(adapter));
-        emit PaxosRedeemClaimed(shares, shares, shares);
+        emit RedeemClaimed(shares, shares, shares);
         vm.prank(arm);
         (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived) = adapter.redeem(shares);
 
@@ -372,7 +391,7 @@ contract Unit_PaxosAssetAdapter_Test is Test {
 
         // More USDC than settling shares is available, but the settling cap still binds.
         vm.prank(arm);
-        vm.expectRevert(PaxosAssetAdapter.RedeemAmountTooHigh.selector);
+        vm.expectRevert(AbstractOffchainIssuerAssetAdapter.RedeemAmountTooHigh.selector);
         adapter.redeem(100e6 + 1);
     }
 
@@ -385,7 +404,9 @@ contract Unit_PaxosAssetAdapter_Test is Test {
         usdc.mint(address(adapter), 300e6);
 
         vm.prank(arm);
-        vm.expectRevert(abi.encodeWithSelector(PaxosAssetAdapter.InsufficientSettledAssets.selector, 500e6, 300e6));
+        vm.expectRevert(
+            abi.encodeWithSelector(AbstractOffchainIssuerAssetAdapter.InsufficientSettledAssets.selector, 500e6, 300e6)
+        );
         adapter.redeem(500e6);
     }
 
@@ -435,7 +456,9 @@ contract Unit_PaxosAssetAdapter_Test is Test {
 
         // The remaining 50 settling shares are not claimable until USDC arrives.
         vm.prank(arm);
-        vm.expectRevert(abi.encodeWithSelector(PaxosAssetAdapter.InsufficientSettledAssets.selector, 50e6, 0));
+        vm.expectRevert(
+            abi.encodeWithSelector(AbstractOffchainIssuerAssetAdapter.InsufficientSettledAssets.selector, 50e6, 0)
+        );
         adapter.redeem(50e6);
 
         // Paxos settles the rest; ARM claims it.
