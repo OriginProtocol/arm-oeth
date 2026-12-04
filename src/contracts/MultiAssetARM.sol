@@ -2,6 +2,7 @@
 pragma solidity ^0.8.36;
 
 import {AbstractARM} from "./AbstractARM.sol";
+import {IAssetAdapterWithUnwind} from "./Interfaces.sol";
 
 /**
  * @title Multi-Asset Automated Redemption Manager (ARM)
@@ -47,5 +48,22 @@ contract MultiAssetARM is AbstractARM {
         address _capManager
     ) external initializer {
         _initARM(_operator, _name, _symbol, _fee, _feeCollector, _capManager);
+    }
+
+    /// @notice Unwind an unexecuted head request through a base asset's adapter.
+    /// @dev Values the returned tokens as ARM inventory and removes the original pending valuation atomically.
+    /// @param baseAsset Base asset whose adapter holds the queued request.
+    /// @param expectedRequestId FIFO head observed by the caller.
+    /// @param expectedOrderHash Current authorization hash, or zero if no order is authorized.
+    function unwindBaseAssetRedeem(address baseAsset, uint256 expectedRequestId, bytes32 expectedOrderHash)
+        external
+        onlyOperatorOrOwner
+        nonReentrant
+    {
+        BaseAssetConfig storage config = baseAssetConfigs[baseAsset];
+        (address returnedAsset, uint128 assetsExpected) =
+            IAssetAdapterWithUnwind(config.adapter).unwindRedeem(expectedRequestId, expectedOrderHash);
+        if (baseAssetConfigs[returnedAsset].adapter == address(0)) revert UnsupportedAsset();
+        config.pendingRedeemAssets -= assetsExpected;
     }
 }

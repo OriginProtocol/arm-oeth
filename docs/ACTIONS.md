@@ -134,6 +134,7 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 | -------------------------- | ------------- | ----------------------------------------------------------------------------------- |
 | `autoRequestUSDCWithdraw`  | `14 * * * *`  | Submit Paxos redemptions by default. Queue Ethena redemptions when selected.        |
 | `settleUSDCEthenaWithdraw` | Not scheduled | Release eligible sUSDe cooldowns and authorize and submit Ethena RFQs.              |
+| `unwindUSDCEthenaWithdraw` | Not scheduled | Return USDe from an unexecuted Ethena FIFO head to the USDC ARM. |
 | `autoClaimUSDCWithdraw`    | `44 * * * *`  | Claim settled Paxos redemptions by default. Claim Ethena redemptions when selected. |
 | `collectUSDCFees`          | `50 23 * * *` | Collect fees from USDC ARM                                                          |
 | `allocateUSDC`             | `26 * * * *`  | Allocate liquidity for USDC ARM                                                     |
@@ -148,6 +149,10 @@ The Ethena adapters cap each withdrawal request at 10 million underlying USDe.
 The claim action's `--max-requests` defaults to 20 whole FIFO requests per
 Ethena adapter. Run settlement between request and claim. See the
 [Ethena rollout and scheduling instructions](ETHENA_USDC_ADAPTERS.md#talos-withdrawal-actions).
+
+For a stuck Ethena FIFO head, run `unwindUSDCEthenaWithdraw` manually with
+`--base`, `--request-id`, and `--order-hash`. Use the current head ID and
+authorization hash. An unauthorized request uses the zero hash.
 
 The settlement action accepts the following flags.
 
