@@ -2,8 +2,15 @@ const legacyBaseMismatch = (error) =>
   error?.message?.startsWith("Legacy ") &&
   error.message.includes(" only supports ");
 
-const runForBases = async ({ bases, options, actionName, fn }) => {
+const runForBases = async ({
+  bases,
+  options,
+  actionName,
+  fn,
+  continueOnError = false,
+}) => {
   const results = [];
+  const failures = [];
   for (const base of bases) {
     try {
       console.log(`${actionName} for ${options.armName} ARM ${base}`);
@@ -14,10 +21,21 @@ const runForBases = async ({ bases, options, actionName, fn }) => {
         }),
       );
     } catch (error) {
-      if (!legacyBaseMismatch(error)) throw error;
-      console.log(`Skipping ${base}: ${error.message}`);
+      if (legacyBaseMismatch(error)) {
+        console.log(`Skipping ${base}: ${error.message}`);
+        continue;
+      }
+      if (!continueOnError) throw error;
+      const message = `${actionName} for ${base} failed: ${error?.message ?? String(error)}`;
+      console.error(message);
+      failures.push(new Error(message, { cause: error }));
     }
   }
+  if (failures.length > 0)
+    throw new AggregateError(
+      failures,
+      `${actionName} failed for ${failures.length} base(s)`,
+    );
   return results;
 };
 

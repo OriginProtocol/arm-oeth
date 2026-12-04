@@ -2,7 +2,11 @@ import { ethers } from "ethers";
 import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
-import { requestPaxosWithdrawals } from "../paxosQueue";
+import {
+  DEFAULT_USDC_WITHDRAW_BASES,
+  requestUSDCWithdrawals,
+  usdcWithdrawBases,
+} from "../usdcQueue";
 import { runForBases } from "../../utils/priceActionUtils";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
@@ -10,14 +14,14 @@ const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 action({
   name: "autoRequestUSDCWithdraw",
   description:
-    "Request and submit Paxos redemptions of PYUSD/USDG from the USDC ARM",
+    "Request USDC ARM redemptions through Paxos or the Ethena adapters",
   chains: [1],
   params: (t) =>
     t
       .addOptionalParam(
         "bases",
-        "Comma-separated list of base assets to request withdrawals for.",
-        "PYUSD,USDG",
+        "Comma-separated bases (PYUSD,USDG,USDE,SUSDE), or all registered bases.",
+        DEFAULT_USDC_WITHDRAW_BASES,
         types.string,
       )
       .addOptionalParam(
@@ -35,11 +39,11 @@ action({
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
 
-    log.info("Requesting USDC ARM withdrawals via Paxos");
+    log.info("Requesting USDC ARM withdrawals");
     await runForBases({
-      bases: String(args.bases).split(","),
+      bases: await usdcWithdrawBases({ arm, bases: args.bases }),
       actionName: "Requesting withdrawals",
-      fn: requestPaxosWithdrawals,
+      fn: requestUSDCWithdrawals,
       options: {
         signer,
         arm,

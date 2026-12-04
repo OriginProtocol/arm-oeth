@@ -22,7 +22,10 @@ set to the maximum `uint128` value. Liquidity amounts are token-denominated:
 by the action.
 When `--amount` is omitted, the DEX quote amount is the smaller of the
 withdrawable ARM/market reserves and the corresponding price liquidity limit.
-An explicit `--amount` is used unchanged.
+Non-tranche USDC pricing rounds that amount down to the precision both tokens
+support and uses `--min-quote-amount` (default `1000` tokens) if the result is
+smaller. Both sides use the same quote size. The floor applies only to reference
+quotes. An explicit `--amount` is used unchanged in non-tranche mode.
 
 `--buy-price` and `--sell-price` bypass DEX-derived pricing and set an exact
 pair. Both must be supplied together; `--amount` is not used in this mode.
@@ -49,6 +52,37 @@ cron is what reopens a consumed tranche and moves the ladder after a burst of
 fills (39% of the historical volume lands within 10 minutes of the previous
 fill, 22% within 2). The cadence does not drive the number of transactions;
 the price tolerance, the ladder quantisation and `--cap-tolerance` do.
+
+The same opt-in mode is available on `setPricesUSDCPYUSD`, `setPricesUSDCUSDG`,
+`setPricesUSDCUSDE`, and `setPricesUSDCSUSDE`. Existing schedules keep their
+non-tranche behaviour until `--tranche true` is supplied. Defaults match Ethena:
+35% of available liquidity per asset, a 25,000 USDC rounding step and minimum,
+the ladder `50:2.5,70:3.5,85:5`, 0.25 bps discount notches, and a 25% cap refresh
+tolerance. Each asset's settings can be overridden independently.
+
+```sh
+pnpm hardhat setPricesUSDCUSDE --network mainnet --tranche true --dryrun true
+pnpm hardhat setPricesUSDCSUSDE --network mainnet --tranche true --tranche-pct 25 --ladder '50:2.5,70:3.5,85:5' --dryrun true
+```
+
+USDC tranche sizes, rounding steps, minimums, and buy limits are in USDC units
+(6 decimals). DEX buy quotes use that USDC amount directly; sell quotes use its
+adapter conversion into base-token units (6 decimals for PYUSD/USDG; 18 for
+USDe/sUSDe). Each direction retains its token's full atomic precision, so a
+fractional sUSDe amount is never parsed as 6-decimal USDC. The minimum quote
+value is 1,000 USDC even when less liquidity is available. A low-liquidity tranche
+still limits buys to the available liquidity. sUSDe DEX prices are normalized
+by its adapter exchange rate: an ARM price of `1` means its USDC NAV, rather
+than 1 USDC per raw sUSDe share. The other three bases use pegged prices.
+
+All four actions use the same ARM-wide utilisation and shared available USDC,
+but set independent per-asset buy caps. Their advertised caps can sum above
+available liquidity; they do not reserve liquidity. Schedule-specific tranche
+percentages can be used to tune exposure to each asset. Tranche mode overrides
+explicit buy-cap and quote amounts, while an explicit buy/sell price pair still
+bypasses DEX and ladder pricing. Existing USDC price guards and fee parameters
+remain configurable; ladder discounts do not automatically include Ethena RFQ
+fees. Chain reads for each pricing run use one pinned block.
 
 `setPricesWETH` uses the Lido pricing profile and 1Inch for `STETH,WSTETH`, and
 the EtherFi pricing profile and Kyber for `EETH,WEETH`. It processes all four
@@ -96,14 +130,38 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 ## USDC ARM — mainnet
 
-| Action                    | Cron          | Description                                                          |
-| ------------------------- | ------------- | -------------------------------------------------------------------- |
-| `autoRequestUSDCWithdraw` | `14 * * * *`  | Request and submit Paxos redemptions of PYUSD/USDG from the USDC ARM |
-| `autoClaimUSDCWithdraw`   | `44 * * * *`  | Claim USDC settled by Paxos redemptions for the USDC ARM             |
-| `collectUSDCFees`         | `50 23 * * *` | Collect fees from USDC ARM                                           |
-| `allocateUSDC`            | `26 * * * *`  | Allocate liquidity for USDC ARM                                      |
-| `setPricesUSDCPYUSD`      | `6 * * * *`   | Set PYUSD prices for USDC ARM                                        |
-| `setPricesUSDCUSDG`       | `6 * * * *`   | Set USDG prices for USDC ARM                                         |
+| Action                     | Cron          | Description                                                                         |
+| -------------------------- | ------------- | ----------------------------------------------------------------------------------- |
+| `autoRequestUSDCWithdraw`  | `14 * * * *`  | Submit Paxos redemptions by default. Queue Ethena redemptions when selected.        |
+| `settleUSDCEthenaWithdraw` | Not scheduled | Release eligible sUSDe cooldowns and authorize and submit Ethena RFQs.              |
+| `unwindUSDCEthenaWithdraw` | Not scheduled | Return USDe from an unexecuted Ethena FIFO head to the USDC ARM. |
+| `autoClaimUSDCWithdraw`    | `44 * * * *`  | Claim settled Paxos redemptions by default. Claim Ethena redemptions when selected. |
+| `collectUSDCFees`          | `50 23 * * *` | Collect fees from USDC ARM                                                          |
+| `allocateUSDC`             | `26 * * * *`  | Allocate liquidity for USDC ARM                                                     |
+| `setPricesUSDCPYUSD`       | `6 * * * *`   | Set PYUSD prices; optional tranche/ladder mode                                      |
+| `setPricesUSDCUSDG`        | `6 * * * *`   | Set USDG prices; optional tranche/ladder mode                                       |
+| `setPricesUSDCUSDE`        | Not scheduled | Set USDe prices; optional tranche/ladder mode                                       |
+| `setPricesUSDCSUSDE`       | Not scheduled | Set sUSDe prices using its exchange rate; optional tranche/ladder mode              |
+
+Request and claim default to `--bases PYUSD,USDG`. Use `--bases USDE,SUSDE` to
+opt in to Ethena or `--bases all` to discover all supported registered bases.
+The Ethena adapters cap each withdrawal request at 10 million underlying USDe.
+The claim action's `--max-requests` defaults to 20 whole FIFO requests per
+Ethena adapter. Run settlement between request and claim. See the
+[Ethena rollout and scheduling instructions](ETHENA_USDC_ADAPTERS.md#talos-withdrawal-actions).
+
+For a stuck Ethena FIFO head, run `unwindUSDCEthenaWithdraw` manually with
+`--base`, `--request-id`, and `--order-hash`. Use the current head ID and
+authorization hash. An unauthorized request uses the zero hash.
+
+The settlement action accepts the following flags.
+
+| Flag                | Default  | Description                                                          |
+| ------------------- | -------- | -------------------------------------------------------------------- |
+| `--bases`           | `all`    | Discover registered Ethena bases or select `USDE`, `SUSDE`, or both. |
+| `--max-requests`    | `20`     | Maximum pending requests to inspect per adapter.                     |
+| `--order-ttl`       | `120`    | RFQ validity in seconds, up to 900.                                  |
+| `--lookback-blocks` | `10_000` | Blocks to search when recovering an existing RFQ authorization.      |
 
 ## WETH ARM — mainnet
 

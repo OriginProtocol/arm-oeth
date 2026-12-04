@@ -5,7 +5,7 @@ There are currently five ARM contracts:
 1. [Lido ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/steth-arm) on Ethereum with stETH as the base asset and WETH as the liquidity asset.
 2. [EtherFi ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/eeth-arm) on Ethereum with eETH as the base asset and WETH as the liquidity asset.
 3. [Ethena ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/susde-arm) on Ethereum with sUSDe as the base asset and USDe as the liquidity asset.
-4. USDC ARM on Ethereum with PYUSD and USDG as base assets and USDC as the liquidity asset.
+4. USDC ARM on Ethereum with PYUSD and USDG as base assets and USDC as the liquidity asset. New [Ethena adapters](docs/ETHENA_USDC_ADAPTERS.md) add USDe and sUSDe redemption into USDC, including zero-day sUSDe withdrawals; activation requires deployment and Ethena whitelisting.
 5. [OS ARM](https://docs.originprotocol.com/os-arm) on Sonic with OS as the base asset and wS as the liquidity asset.
 
 ## Deployed Contracts

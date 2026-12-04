@@ -1,7 +1,7 @@
 const { formatUnits, parseUnits } = require("ethers");
 
 const { MAX_SWAP_LIQUIDITY } = require("./arm");
-const { shouldRefreshBuyCap } = require("./tranchePricing");
+const { resolveQuoteAmount, shouldRefreshBuyCap } = require("./tranchePricing");
 
 const capDexAmountBySwapLiquidity = ({
   amount,
@@ -24,6 +24,7 @@ const capDexAmountBySwapLiquidity = ({
 
 const resolveDexQuoteAmount = ({
   amount,
+  minQuoteAmount,
   liquidityAssets,
   baseAssetReserve,
   buyLiquidity,
@@ -33,7 +34,7 @@ const resolveDexQuoteAmount = ({
 }) => {
   if (amount !== undefined && amount !== null) return amount.toString();
 
-  return capDexAmountBySwapLiquidity({
+  const cappedAmount = capDexAmountBySwapLiquidity({
     amount: formatUnits(liquidityAssets, liquidityDecimals),
     buyLiquidity,
     sellLiquidity:
@@ -41,6 +42,16 @@ const resolveDexQuoteAmount = ({
     liquidityDecimals,
     baseDecimals,
   });
+  if (minQuoteAmount === undefined) return cappedAmount;
+
+  // Both quote sides use this amount, so keep only precision both tokens support.
+  const sharedDecimals = Math.min(liquidityDecimals, baseDecimals);
+  const cappedDecimals = Math.max(liquidityDecimals, baseDecimals);
+  const scale = 10n ** BigInt(cappedDecimals - sharedDecimals);
+  const quoteSize = parseUnits(cappedAmount, cappedDecimals) / scale;
+  const minimum = parseUnits(minQuoteAmount.toString(), sharedDecimals);
+  if (minimum <= 0n) throw new Error("--min-quote-amount must be positive");
+  return formatUnits(resolveQuoteAmount(quoteSize, minimum), sharedDecimals);
 };
 
 /**
