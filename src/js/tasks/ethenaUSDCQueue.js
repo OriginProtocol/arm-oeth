@@ -5,10 +5,10 @@ const {
   formatUnits,
   parseUnits,
   getAddress,
-  isError,
 } = require("ethers");
 const { mainnet } = require("../utils/addresses");
 const { resolveArmBase } = require("../utils/arm");
+const { getRevertReason } = require("../utils/revert");
 const { baseWithdrawAmount } = require("./liquidityAutomation");
 const { logTxDetails } = require("../utils/txLogger");
 const {
@@ -78,18 +78,18 @@ const requestForContext = async (
   try {
     [sharesRequested] = await requestRedeem.staticCall(ctx.baseAddress, amount);
   } catch (error) {
+    if (options.amount !== undefined) throw error;
+    const reason = getRevertReason(error);
     if (
-      options.amount !== undefined ||
-      !isError(error, "CALL_EXCEPTION") ||
       ![
         "Adapter: amount too small",
         "Adapter: costs exceed assets",
         "Adapter: expected costs exceed fee cap",
-      ].includes(error.reason)
+      ].includes(reason)
     )
       throw error;
     ctx.log(
-      `Skipping ${formatUnits(amount, 18)} ${ctx.baseSymbol} redemption: ${error.reason}`,
+      `Skipping ${formatUnits(amount, 18)} ${ctx.baseSymbol} redemption: ${reason}`,
     );
     return;
   }
