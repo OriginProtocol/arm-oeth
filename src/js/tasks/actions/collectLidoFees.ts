@@ -9,6 +9,7 @@ action({
   name: "collectLidoFees",
   description: "Collect fees from Lido ARM",
   chains: [1],
+  maxGasPrice: 5,
   run: async ({ signer, log }) => {
     const arm = new ethers.Contract(mainnet.lidoARM, lidoARMAbi, signer);
 

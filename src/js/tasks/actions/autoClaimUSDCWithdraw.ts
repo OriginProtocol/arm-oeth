@@ -11,6 +11,7 @@ action({
   name: "autoClaimUSDCWithdraw",
   description: "Claim USDC settled by Paxos redemptions for the USDC ARM",
   chains: [1],
+  maxGasPrice: 10,
   params: (t) =>
     t
       .addOptionalParam(

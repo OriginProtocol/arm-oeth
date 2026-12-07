@@ -15,6 +15,7 @@ action({
   name: "setPricesEthena",
   description: "Set prices for Ethena ARM",
   chains: [1],
+  maxGasPrice: 30,
   // Price points are operator-overridable from the scheduled command in
   // talos (talos UI → schedules → command field). Defaults match what
   // was hardcoded previously so existing seed commands without overrides

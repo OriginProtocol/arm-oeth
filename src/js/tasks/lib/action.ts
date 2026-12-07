@@ -1,9 +1,14 @@
 import { AbiCoder } from "ethers";
 import type { Signer } from "ethers";
-import { subtask, task } from "hardhat/config";
+import { subtask, task, types } from "hardhat/config";
 import type { ConfigurableTaskDefinition } from "hardhat/types";
 
 import { getSigner as defaultGetSigner } from "../../utils/signers";
+import { normalizeArmName } from "../../utils/armNames";
+import {
+  GasPriceLimitExceeded,
+  withMainnetGasPriceLimit,
+} from "./mainnetGasPrice";
 
 export interface Logger {
   info(msg: unknown, ...rest: unknown[]): void;
@@ -23,6 +28,7 @@ export interface ActionConfig {
   name: string;
   description: string;
   chains?: number[];
+  maxGasPrice?: number | { gwei: number; arm: string };
   params?: (t: ConfigurableTaskDefinition) => void;
   run: (ctx: ActionContext) => Promise<void>;
 }
@@ -120,11 +126,32 @@ function makeLog(name: string): Logger {
   };
 }
 
+function findGasPriceSkip(error: unknown): GasPriceLimitExceeded | undefined {
+  if (error instanceof GasPriceLimitExceeded) return error;
+  if (error instanceof AggregateError && error.errors.length > 0) {
+    const skips = error.errors.map(findGasPriceSkip);
+    if (skips.every(Boolean)) return skips[0];
+  }
+  if (error instanceof Error && error.cause instanceof GasPriceLimitExceeded) {
+    return error.cause;
+  }
+}
+
+function resolveMaxGasPrice(
+  limit: ActionConfig["maxGasPrice"],
+  args: Record<string, any>,
+): number | undefined {
+  if (limit === undefined) return;
+  if (args.maxGasPrice !== undefined) return args.maxGasPrice;
+  if (typeof limit === "number") return limit;
+  if (normalizeArmName(args.arm) === limit.arm) return limit.gwei;
+}
+
 export function createActionHandler(
   config: ActionConfig,
   deps: ActionDeps = {},
 ) {
-  const { name, chains, run } = config;
+  const { name, chains, maxGasPrice, run } = config;
   const getSigner = deps.getSigner ?? defaultGetSigner;
 
   return async (taskArgs: Record<string, any>) => {
@@ -153,9 +180,22 @@ export function createActionHandler(
         );
       }
 
-      await run({ signer, chainId, networkName, log, args: taskArgs });
+      const context = { signer, chainId, networkName, log, args: taskArgs };
+      const gasPrice = resolveMaxGasPrice(maxGasPrice, taskArgs);
+      if (gasPrice === undefined) {
+        await run(context);
+      } else {
+        await withMainnetGasPriceLimit(signer, gasPrice, (cappedSigner) =>
+          run({ ...context, signer: cappedSigner }),
+        );
+      }
       log.info(`Completed in ${((Date.now() - startTime) / 1000).toFixed(1)}s`);
     } catch (err: any) {
+      const skip = findGasPriceSkip(err);
+      if (skip) {
+        log.info(skip.message);
+        return;
+      }
       log.error(`${err?.name ?? "Error"}: ${err?.message ?? String(err)}`);
       const revert = describeRevert(err);
       if (revert) log.error(`Contract revert: ${revert}`);
@@ -169,6 +209,18 @@ export function action(config: ActionConfig) {
   const handler = createActionHandler(config);
 
   const definition = subtask(config.name, config.description);
+  const limit = config.maxGasPrice;
+  if (limit !== undefined) {
+    const description = "Maximum Ethereum gas price in whole gwei.";
+    definition.addOptionalParam(
+      "maxGasPrice",
+      typeof limit === "number"
+        ? description
+        : `${description} Defaults to ${limit.gwei} for ${limit.arm}.`,
+      typeof limit === "number" ? limit : undefined,
+      types.int,
+    );
+  }
   if (config.params) {
     config.params(definition);
   }

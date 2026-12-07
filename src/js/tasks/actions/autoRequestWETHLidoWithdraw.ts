@@ -11,6 +11,7 @@ action({
   name: "autoRequestWETHLidoWithdraw",
   description: "Request Lido withdrawals from WETH ARM",
   chains: [1],
+  maxGasPrice: 5,
   params: (t) =>
     t
       .addOptionalParam(

@@ -12,6 +12,7 @@ const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
     name: `setPricesUSDC${base}`,
     description: `Set ${base} prices for USDC ARM`,
     chains: [1],
+    maxGasPrice: 30,
     // Price points are operator-overridable from the scheduled command in
     // talos (talos UI → schedules → command field).
     params: (t) =>
