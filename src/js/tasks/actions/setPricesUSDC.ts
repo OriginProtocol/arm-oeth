@@ -216,6 +216,18 @@ const registerSetPricesUSDCAction = (
               maxBuyPrice: options.maxBuyPrice,
               ...trancheParams,
             });
+            const { buyPrice, sellPrice, minBuyPrice } = options;
+            if (
+              !buyPrice &&
+              !sellPrice &&
+              minBuyPrice &&
+              ethers.parseUnits(overrides.maxBuyPrice, 36) <
+                ethers.parseUnits(minBuyPrice.toString(), 36)
+            ) {
+              throw new Error(
+                `Effective buy ceiling ${overrides.maxBuyPrice} is below --min-buy-price ${minBuyPrice} for ${base}. Adjust --ladder, --max-buy-price or --min-buy-price.`,
+              );
+            }
             return setPrices({
               ...options,
               buyAmount: overrides.buyAmount,

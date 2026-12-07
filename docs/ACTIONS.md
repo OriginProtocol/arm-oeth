@@ -80,9 +80,10 @@ but set independent per-asset buy caps. Their advertised caps can sum above
 available liquidity; they do not reserve liquidity. Schedule-specific tranche
 percentages can be used to tune exposure to each asset. Tranche mode overrides
 explicit buy-cap and quote amounts, while an explicit buy/sell price pair still
-bypasses DEX and ladder pricing. Existing USDC price guards and fee parameters
-remain configurable; ladder discounts do not automatically include Ethena RFQ
-fees. Chain reads for each pricing run use one pinned block.
+bypasses DEX and ladder pricing. Automatic tranche pricing rejects a run if the
+effective buy ceiling (the lower of the ladder price and `--max-buy-price`) is
+below `--min-buy-price`. Ladder discounts do not automatically include Ethena
+RFQ fees. Chain reads for each pricing run use one pinned block.
 
 `setPricesWETH` uses the Lido pricing profile and 1Inch for `STETH,WSTETH`, and
 the EtherFi pricing profile and Kyber for `EETH,WEETH`. It processes all four

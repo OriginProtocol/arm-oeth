@@ -230,7 +230,7 @@ const loadWith = (relativePath, mocks) => {
 };
 
 const actionFixture = (base, setup = {}) => {
-  const f = fixture(base, { rate: setup.rate });
+  const f = fixture(base, { liquid: setup.liquid, rate: setup.rate });
   const sent = [];
   const dex = [];
   const warnings = [];
@@ -411,7 +411,7 @@ test("non-tranche pricing retains explicit limits and amounts", async () => {
 
 test("manual price pairs bypass DEX/ladder prices while tranche sizing still applies", async () => {
   const { run, sent, dex } = actionFixture("SUSDE");
-  await run({ tranche: true, buyPrice: 0.9998, sellPrice: 1 });
+  await run({ tranche: true, ladder: "50:30", buyPrice: 0.9998, sellPrice: 1 });
   assert.equal(sent[0].buyPrice, price("0.9998"));
   assert.equal(sent[0].buyAmount, usdc(75000));
   assert.deepEqual(dex, []);
@@ -424,6 +424,22 @@ test("DEX prices can widen the discount beyond the ladder and tighter max guards
   const guarded = actionFixture("USDE");
   await guarded.run({ tranche: true, maxBuyPrice: 0.9994 });
   assert.equal(guarded.sent[0].buyPrice, price("0.9994"));
+});
+
+test("automatic tranche pricing rejects a buy ceiling below the floor", async () => {
+  const { run, sent } = actionFixture("USDE", {
+    liquid: 100000,
+    realAggregator: "kyber",
+  });
+  await assert.rejects(
+    run({ tranche: true, ladder: "50:30" }),
+    /buy ceiling 0\.997 is below --min-buy-price 0\.998/,
+  );
+  assert.equal(sent.length, 0);
+
+  await run({ tranche: true, ladder: "50:30", minBuyPrice: 0.997 });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].buyPrice, price("0.997"));
 });
 
 test("buy caps refresh only past 25% consumption, or when the computed tranche shrinks", async () => {
