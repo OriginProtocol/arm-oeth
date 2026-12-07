@@ -795,9 +795,11 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
     function test_ExpectedCosts_ConfigurationBoundsAndPermissions() public {
         vm.expectRevert("Adapter: expected fee too high");
         usdeAdapter.setExpectedRedeemCosts(11, 0);
+        vm.expectRevert("Adapter: no fee headroom for gas");
         usdeAdapter.setExpectedRedeemCosts(10, 700_000);
+        usdeAdapter.setExpectedRedeemCosts(10, 0);
         assertEq(usdeAdapter.expectedRedeemFeeBps(), 10);
-        assertEq(usdeAdapter.expectedRedeemGasUSDC(), 700_000);
+        assertEq(usdeAdapter.expectedRedeemGasUSDC(), 0);
         vm.expectRevert("Adapter: fee below expected");
         usdeAdapter.setMaxRedeemFee(9);
         vm.prank(stranger);
@@ -811,6 +813,12 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         usdeAdapter.setExpectedRedeemCosts(0, 10e6 + 1);
         assertEq(usdeAdapter.expectedRedeemFeeBps(), 5);
         assertEq(usdeAdapter.expectedRedeemGasUSDC(), 10e6);
+        vm.expectRevert("Adapter: no fee headroom for gas");
+        usdeAdapter.setMaxRedeemFee(5);
+        assertEq(usdeAdapter.maxRedeemFeeBps(), 10);
+        vm.prank(stranger);
+        usdeAdapter.setExpectedRedeemCosts(5, 0);
+        usdeAdapter.setMaxRedeemFee(5);
         vm.prank(stranger);
         usdeAdapter.setExpectedRedeemCosts(0, 0);
         assertEq(usdeAdapter.expectedRedeemFeeBps(), 0);
@@ -828,6 +836,12 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
             address(implementation),
             address(this),
             abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (address(this), 10, 11, 0))
+        );
+        vm.expectRevert();
+        proxy.initialize(
+            address(implementation),
+            address(this),
+            abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (address(this), 10, 10, 700_000))
         );
         vm.expectRevert();
         proxy.initialize(

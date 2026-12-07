@@ -40,9 +40,9 @@ Each adapter stores `expectedRedeemFeeBps` and `expectedRedeemGasUSDC`. The
 owner or operator can update both atomically with
 `setExpectedRedeemCosts(feeBps, gasUSDC)`. For example, `5` means 5 bps (0.05%)
 and `700_000` means 0.70 USDC of fixed gas costs per request. The gas estimate
-is capped at 10 USDC per request. The proportional estimate cannot exceed
-`maxRedeemFeeBps`; lowering that maximum first requires lowering the expected
-proportional fee if needed.
+is capped at 10 USDC per request. The proportional estimate can equal
+`maxRedeemFeeBps` only when the fixed gas estimate is zero. A positive gas
+estimate requires the proportional estimate to be below the maximum.
 
 The existing `requestRedeem(shares)` interface calculates and freezes net USDC:
 

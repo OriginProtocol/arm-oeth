@@ -102,6 +102,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     function _setMaxRedeemFee(uint256 feeBps) internal {
         require(feeBps <= 100, "Adapter: fee too high");
         require(feeBps >= expectedRedeemFeeBps, "Adapter: fee below expected");
+        require(expectedRedeemGasUSDC == 0 || feeBps > expectedRedeemFeeBps, "Adapter: no fee headroom for gas");
         maxRedeemFeeBps = feeBps;
         emit MaxRedeemFeeUpdated(feeBps);
     }
@@ -116,6 +117,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     function _setExpectedRedeemCosts(uint256 feeBps, uint256 gasUSDC) internal {
         require(feeBps <= maxRedeemFeeBps, "Adapter: expected fee too high");
         require(gasUSDC <= MAX_EXPECTED_REDEEM_GAS_USDC, "Adapter: expected gas too high");
+        require(gasUSDC == 0 || feeBps < maxRedeemFeeBps, "Adapter: no fee headroom for gas");
         expectedRedeemFeeBps = feeBps;
         expectedRedeemGasUSDC = gasUSDC;
         emit ExpectedRedeemCostsUpdated(feeBps, gasUSDC);
