@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { Interface, ZeroAddress, ZeroHash, keccak256 } = require("ethers");
+const { ProviderError } = require("hardhat/internal/core/providers/errors");
 const { mainnet } = require("../../src/js/utils/addresses");
 const { getArmBaseSymbols } = require("../../src/js/utils/arm");
 const { runForBases } = require("../../src/js/utils/priceActionUtils");
@@ -315,6 +316,51 @@ test("request amounts use 18-decimal shares and liquidity thresholds use 6-decim
     requestForContext(ctx, {}, async () => 1n),
     rpcError,
   );
+});
+
+test("automatic requests skip expected Hardhat reverts and surface other failures", async () => {
+  const { ctx } = fixture();
+  ctx.baseSymbol = "USDE";
+  const requests = [];
+  const messages = [];
+  ctx.log = (message) => messages.push(message);
+  ctx.arm.requestBaseAssetRedeem = async () => requests.push("submitted");
+
+  const simulate = (data) => {
+    const error = new ProviderError("execution reverted", 3);
+    error.data = data;
+    ctx.arm.requestBaseAssetRedeem.staticCall = async () => {
+      throw error;
+    };
+    return error;
+  };
+  const runAutomatic = () =>
+    requestForContext(ctx, {}, async () => 500n * 10n ** 18n);
+  const reason = "Adapter: expected costs exceed fee cap";
+  const data = iface.encodeErrorResult("Error", [reason]);
+  const feeError = simulate(data);
+  await runAutomatic();
+  await assert.rejects(
+    requestForContext(ctx, { amount: "500" }),
+    (error) => error === feeError,
+  );
+
+  simulate({ data });
+  await runAutomatic();
+  assert.deepEqual(messages, [
+    `Skipping 500.0 USDE redemption: ${reason}`,
+    `Skipping 500.0 USDE redemption: ${reason}`,
+  ]);
+
+  for (const unexpected of [
+    iface.encodeErrorResult("Error", ["Adapter: only ARM"]),
+    iface.encodeErrorResult("Panic", [0x11]),
+    "0x08c379a0",
+  ]) {
+    const error = simulate(unexpected);
+    await assert.rejects(runAutomatic, (caught) => caught === error);
+  }
+  assert.deepEqual(requests, []);
 });
 
 test("automatic request logs the capped share amount from simulation", async () => {
