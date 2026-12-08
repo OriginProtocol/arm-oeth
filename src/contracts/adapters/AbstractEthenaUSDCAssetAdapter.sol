@@ -47,6 +47,9 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     /// @notice Expected fixed gas deduction per request in USDC units. 1e6 = 1 USDC, 700_000 = 0.70 USDC.
     uint256 public expectedRedeemGasUSDC;
 
+    /// @dev Consume slots from this gap when adding shared storage to preserve derived adapter layouts.
+    uint256[42] private _gap;
+
     modifier onlyARM() {
         require(msg.sender == arm, "Adapter: only ARM");
         _;
