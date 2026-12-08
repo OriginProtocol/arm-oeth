@@ -23,7 +23,7 @@ action({
       )
       .addOptionalParam(
         "maxRequests",
-        "Maximum pending requests to inspect per adapter.",
+        "Maximum settlement attempts per adapter, excluding executed requests.",
         20,
         types.int,
       )
