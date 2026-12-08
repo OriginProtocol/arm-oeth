@@ -2,6 +2,7 @@
 pragma solidity ^0.8.23;
 
 import {IERC20} from "@openzeppelin/contracts/interfaces/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {Ownable} from "../Ownable.sol";
@@ -70,6 +71,7 @@ interface IMorphoIrm {
  */
 contract MorphoBlueMarket is Initializable, Ownable {
     using Math for uint256;
+    using SafeERC20 for IERC20;
 
     uint256 internal constant WAD = 1e18;
     uint256 internal constant VIRTUAL_SHARES = 1e6;
@@ -162,7 +164,7 @@ contract MorphoBlueMarket is Initializable, Ownable {
     function deposit(uint256 assets, address receiver) external returns (uint256 shares) {
         if (msg.sender != arm || receiver != arm) revert OnlyARM();
 
-        IERC20(asset).transferFrom(arm, address(this), assets);
+        IERC20(asset).safeTransferFrom(arm, address(this), assets);
         IERC20(asset).approve(address(morpho), assets);
         (, shares) = morpho.supply(_marketParams(), assets, 0, address(this), "");
 
@@ -307,7 +309,7 @@ contract MorphoBlueMarket is Initializable, Ownable {
         for (uint256 i; i < tokens.length; ++i) {
             IERC20 token = IERC20(tokens[i]);
             amounts[i] = token.balanceOf(address(this));
-            if (amounts[i] != 0) token.transfer(tokens[i] == asset ? arm : harvester, amounts[i]);
+            if (amounts[i] != 0) token.safeTransfer(tokens[i] == asset ? arm : harvester, amounts[i]);
         }
         emit CollectedRewards(tokens, amounts);
     }
@@ -337,7 +339,7 @@ contract MorphoBlueMarket is Initializable, Ownable {
     function transferTokens(address token, address to, uint256 amount) external onlyOwner {
         if (to != msg.sender && to != harvester) revert InvalidRecipient();
         amount = amount == 0 ? IERC20(token).balanceOf(address(this)) : amount;
-        IERC20(token).transfer(to, amount);
+        IERC20(token).safeTransfer(to, amount);
     }
 
     function _setHarvester(address _harvester) internal {
