@@ -111,20 +111,20 @@ contract MorphoBlueMarket is Initializable, Ownable {
     /// @notice Construct the implementation for one Morpho Blue market.
     /// @param _morpho The Morpho Blue singleton contract.
     /// @param _arm The USDC ARM allowed to own and move this wrapper's position.
-    /// @param _marketParams The complete Morpho market parameters; the loan token must be USDC for the USDC ARM.
-    constructor(address _morpho, address _arm, MorphoMarketParams memory _marketParams) {
+    /// @param _params The complete Morpho market parameters; the loan token must be USDC for the USDC ARM.
+    constructor(address _morpho, address _arm, MorphoMarketParams memory _params) {
         if (_morpho == address(0)) revert InvalidMarket();
         if (_arm == address(0)) revert InvalidARM();
-        if (_marketParams.loanToken == address(0) || _marketParams.irm == address(0)) revert InvalidMarket();
+        if (_params.loanToken == address(0) || _params.irm == address(0)) revert InvalidMarket();
 
         morpho = IMorphoBlue(_morpho);
         arm = _arm;
-        asset = _marketParams.loanToken;
-        marketId = MorphoMarketId.wrap(keccak256(abi.encode(_marketParams)));
-        _collateralToken = _marketParams.collateralToken;
-        _oracle = _marketParams.oracle;
-        _irm = _marketParams.irm;
-        _lltv = _marketParams.lltv;
+        asset = _params.loanToken;
+        marketId = MorphoMarketId.wrap(keccak256(abi.encode(_params)));
+        _collateralToken = _params.collateralToken;
+        _oracle = _params.oracle;
+        _irm = _params.irm;
+        _lltv = _params.lltv;
 
         MorphoMarketState memory state = morpho.market(marketId);
         if (state.lastUpdate == 0) revert InvalidMarket();
