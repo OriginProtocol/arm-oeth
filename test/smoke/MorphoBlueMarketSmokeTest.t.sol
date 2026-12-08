@@ -2,9 +2,15 @@
 pragma solidity ^0.8.36;
 
 import {AbstractSmokeTest} from "./AbstractSmokeTest.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IERC20} from "contracts/Interfaces.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
-import {MorphoBlueMarket, MorphoMarketId} from "contracts/markets/MorphoBlueMarket.sol";
+import {
+    MorphoBlueMarket,
+    MorphoMarketId,
+    MorphoMarketParams,
+    MorphoMarketState
+} from "contracts/markets/MorphoBlueMarket.sol";
 import {Proxy} from "contracts/Proxy.sol";
 import {Mainnet} from "contracts/utils/Addresses.sol";
 import {
@@ -44,7 +50,6 @@ contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
         for (uint256 i; i < markets.length; ++i) {
             MorphoBlueMarket market = markets[i];
             assertTrue(arm.supportedMarkets(address(market)), "registered market");
-            assertNotEq(arm.activeMarket(), address(market), "deployment does not activate new markets");
             assertEq(market.arm(), address(arm));
             assertEq(market.asset(), Mainnet.USDC);
             assertEq(address(market.morpho()), Mainnet.MORPHO_BLUE);
@@ -52,7 +57,6 @@ contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
             assertEq(market.owner(), Mainnet.MULTISIG_5_OF_8);
             assertEq(market.harvester(), Mainnet.BUYBACK_OPERATOR);
             assertEq(address(market.merkleDistributor()), Mainnet.MERKLE_DISTRIBUTOR);
-            assertEq(market.balanceOf(address(arm)), 0);
             for (uint256 j; j < i; ++j) {
                 assertNotEq(
                     Proxy(payable(address(market))).implementation(),
@@ -63,13 +67,38 @@ contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
     }
 
     function test_registrationCanBeReplayed() external {
+        _assertRegistrationCanBeReplayed();
+    }
+
+    function test_registrationCanBeReplayedWithActiveMarket() external {
+        _prepareAllocation();
+        vm.prank(arm.operator());
+        arm.setActiveMarket(address(markets[markets.length - 1]));
+        _assertRegistrationCanBeReplayed();
+    }
+
+    function test_armAllocatesAndExitsEveryMarket() external {
+        _assertAllocationAndExit();
+    }
+
+    function test_armAllocatesAndExitsEveryMarketWithFirstMarketAlreadyActive() external {
+        _prepareAllocation();
+        vm.prank(arm.operator());
+        arm.setActiveMarket(address(markets[0]));
+        assertGt(markets[0].balanceOf(address(arm)), 0, "pre-existing market position");
+        _assertAllocationAndExit();
+    }
+
+    function _assertRegistrationCanBeReplayed() internal {
         address activeMarketBefore = arm.activeMarket();
         // DeployManager replays _fork() while the manual multisig action is pending.
         $046_DeployUSDCMorphoBlueMarketsScript deployment = new $046_DeployUSDCMorphoBlueMarketsScript();
         deployment.runFork();
         for (uint256 i; i < markets.length; ++i) {
+            address market = address(markets[i]);
+            if (market == activeMarketBefore) continue;
             vm.prank(arm.owner());
-            arm.removeMarket(address(markets[i]));
+            arm.removeMarket(market);
         }
         deployment.runFork();
         for (uint256 i; i < markets.length; ++i) {
@@ -78,30 +107,71 @@ contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
         assertEq(arm.activeMarket(), activeMarketBefore, "registration preserves active market");
     }
 
-    function test_armAllocatesAndExitsEveryMarket() external {
-        IERC20 usdc = IERC20(Mainnet.USDC);
-        // 10,000e6 = 10,000 USDC. With a zero buffer, all available cash can be supplied.
-        deal(Mainnet.USDC, address(arm), usdc.balanceOf(address(arm)) + 10_000e6);
-        vm.prank(arm.owner());
-        arm.setARMBuffer(0);
+    function _assertAllocationAndExit() internal {
+        _prepareAllocation();
         for (uint256 i; i < markets.length; ++i) {
-            uint256 assetsBefore = arm.totalAssets();
+            MorphoBlueMarket market = markets[i];
+            uint256 sharesBefore = market.balanceOf(address(arm));
+            // The ARM starts valuing any existing shares when this market becomes active.
+            uint256 assetsBefore = arm.totalAssets() + market.convertToAssets(sharesBefore);
             vm.prank(arm.operator());
-            arm.setActiveMarket(address(markets[i]));
-            uint256 shares = markets[i].balanceOf(address(arm));
-            assertGt(shares, 0, "allocated through ARM");
+            arm.setActiveMarket(address(market));
+            uint256 shares = market.balanceOf(address(arm));
+            assertGt(shares, sharesBefore, "allocated through ARM");
             assertApproxEqAbs(arm.totalAssets(), assetsBefore, 2, "allocation valuation");
 
             // Compare the wrapper's projection against actual Morpho accrual on mainnet code.
             vm.warp(block.timestamp + 1 days);
-            uint256 projected = markets[i].convertToAssets(shares);
-            markets[i].accrueInterest();
-            assertEq(markets[i].convertToAssets(shares), projected, "pending interest projection");
+            uint256 projected = market.convertToAssets(shares);
+            market.accrueInterest();
+            assertEq(market.convertToAssets(shares), projected, "pending interest projection");
 
-            vm.prank(arm.operator());
-            arm.setActiveMarket(address(0));
-            assertEq(markets[i].balanceOf(address(arm)), 0, "complete exit");
+            _deactivateMarket();
+            assertEq(market.balanceOf(address(arm)), 0, "complete exit");
             assertGe(arm.totalAssets() + 2, assetsBefore, "round trip preserves assets");
         }
+    }
+
+    function _prepareAllocation() internal {
+        _deactivateMarket();
+        // Leave 10,000 USDC (10,000e6) above the withdrawal reserve and allocation threshold.
+        uint256 minBalance = uint256(arm.reservedWithdrawLiquidity()) + uint256(arm.allocateThreshold()) + 10_000e6;
+        uint256 balance = IERC20(Mainnet.USDC).balanceOf(address(arm));
+        deal(Mainnet.USDC, address(arm), Math.max(balance, minBalance));
+        vm.prank(arm.owner());
+        arm.setARMBuffer(0);
+    }
+
+    function _deactivateMarket() internal {
+        address activeMarket = arm.activeMarket();
+        if (activeMarket == address(0)) return;
+
+        for (uint256 i; i < markets.length; ++i) {
+            if (address(markets[i]) == activeMarket) {
+                _ensureExitLiquidity(markets[i]);
+                break;
+            }
+        }
+        vm.prank(arm.operator());
+        arm.setActiveMarket(address(0));
+    }
+
+    function _ensureExitLiquidity(MorphoBlueMarket market) internal {
+        uint256 shares = market.balanceOf(address(arm));
+        if (shares == 0) return;
+
+        market.accrueInterest();
+        MorphoMarketState memory state = market.morpho().market(market.marketId());
+        uint256 liquidity = uint256(state.totalSupplyAssets) - state.totalBorrowAssets;
+        uint256 assets = market.convertToAssets(shares);
+        if (assets <= liquidity) return;
+
+        // Supply the shortfall plus one USDC base unit for share rounding.
+        uint256 topUp = assets - liquidity + 1;
+        MorphoMarketParams memory params;
+        (params.loanToken, params.collateralToken, params.oracle, params.irm, params.lltv) = market.marketParams();
+        deal(Mainnet.USDC, address(this), topUp);
+        IERC20(Mainnet.USDC).approve(address(market.morpho()), topUp);
+        market.morpho().supply(params, topUp, 0, address(this), "");
     }
 }
