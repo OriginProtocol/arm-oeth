@@ -3,8 +3,7 @@ import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
 import { settleEthenaUSDCWithdrawals } from "../ethenaUSDCQueue";
-import { usdcWithdrawBases } from "../usdcQueue";
-import { runForBases } from "../../utils/priceActionUtils";
+import { runUSDCWithdrawalForBases } from "../usdcQueue";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
@@ -42,12 +41,9 @@ action({
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
     log.info("Settling Ethena withdrawals into USDC");
-    await runForBases({
-      bases: await usdcWithdrawBases({
-        arm,
-        bases: args.bases,
-        ethenaOnly: true,
-      }),
+    await runUSDCWithdrawalForBases({
+      bases: args.bases,
+      ethenaOnly: true,
       actionName: "Settling Ethena withdrawals",
       fn: settleEthenaUSDCWithdrawals,
       continueOnError: true,

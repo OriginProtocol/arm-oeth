@@ -5,9 +5,8 @@ import { action } from "../lib/action";
 import {
   DEFAULT_USDC_WITHDRAW_BASES,
   requestUSDCWithdrawals,
-  usdcWithdrawBases,
+  runUSDCWithdrawalForBases,
 } from "../usdcQueue";
-import { runForBases } from "../../utils/priceActionUtils";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
@@ -40,8 +39,8 @@ action({
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
 
     log.info("Requesting USDC ARM withdrawals");
-    await runForBases({
-      bases: await usdcWithdrawBases({ arm, bases: args.bases }),
+    await runUSDCWithdrawalForBases({
+      bases: args.bases,
       actionName: "Requesting withdrawals",
       fn: requestUSDCWithdrawals,
       options: {

@@ -130,7 +130,9 @@ The USDC request and claim actions default to the Paxos bases `PYUSD,USDG`.
 Select `--bases USDE,SUSDE` for Ethena or use `--bases all` to discover all
 supported bases registered on-chain. The settlement action defaults to
 discovering registered Ethena bases. A failed on-chain discovery read stops
-the action and reports the error.
+the action and reports the error. If discovery succeeds but finds unsupported
+bases, the action processes supported bases first, then fails with the list of
+bases it skipped. Settlement ignores registered Paxos bases during discovery.
 
 Run these as separate recurring Talos actions, in this order:
 
