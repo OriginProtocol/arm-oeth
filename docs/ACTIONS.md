@@ -146,6 +146,8 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 Request and claim default to `--bases PYUSD,USDG`. Use `--bases USDE,SUSDE` to
 opt in to Ethena or `--bases all` to discover all supported registered bases.
+If discovery finds unsupported bases, the action processes supported bases
+first, then fails with the list of bases it skipped.
 The Ethena adapters cap each withdrawal request at 10 million underlying USDe.
 Automatic requests skip amounts the adapter rejects as too small or above the
 redemption cost cap, including when Hardhat returns raw revert data.

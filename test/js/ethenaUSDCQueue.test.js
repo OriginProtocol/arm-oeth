@@ -18,6 +18,7 @@ const {
   requestForContext,
 } = require("../../src/js/tasks/ethenaUSDCQueue");
 const {
+  runUSDCWithdrawalForBases,
   usdcWithdrawBases,
   usdcWithdrawalProtocol,
 } = require("../../src/js/tasks/usdcQueue");
@@ -188,24 +189,80 @@ test("USDC withdrawal routing defaults to Paxos and supports explicit Ethena bas
   const arm = {
     getBaseAssets: async () => [mainnet.PYUSD, mainnet.USDe, mainnet.sUSDe],
   };
-  assert.deepEqual(await usdcWithdrawBases({}), ["PYUSD", "USDG"]);
-  assert.deepEqual(await usdcWithdrawBases({ arm, bases: "all" }), [
+  assert.deepEqual((await usdcWithdrawBases({})).bases, ["PYUSD", "USDG"]);
+  assert.deepEqual((await usdcWithdrawBases({ arm, bases: "all" })).bases, [
     "PYUSD",
     "USDE",
     "SUSDE",
   ]);
-  assert.deepEqual(await usdcWithdrawBases({ arm, ethenaOnly: true }), [
+  assert.deepEqual((await usdcWithdrawBases({ arm, ethenaOnly: true })).bases, [
     "USDE",
     "SUSDE",
   ]);
   assert.deepEqual(
-    await usdcWithdrawBases({ arm, bases: " usde, SUSDE,USDE" }),
+    (await usdcWithdrawBases({ arm, bases: " usde, SUSDE,USDE" })).bases,
     ["USDE", "SUSDE"],
   );
   await assert.rejects(
     usdcWithdrawBases({ arm, bases: "PYUSD", ethenaOnly: true }),
     /Unsupported/,
   );
+});
+
+test("USDC withdrawal discovery reports unsupported bases after processing supported ones", async () => {
+  const arm = {
+    getBaseAssets: async () => [
+      mainnet.USDe,
+      address,
+      mainnet.PYUSD,
+      mainnet.sUSDe,
+      mainnet.stETH,
+    ],
+  };
+  const visited = [];
+  const options = { arm, armName: "USDC" };
+  await assert.rejects(
+    runUSDCWithdrawalForBases({
+      ethenaOnly: true,
+      actionName: "Settling Ethena withdrawals",
+      options,
+      fn: async ({ base }) => visited.push(base),
+    }),
+    new RegExp(`skipped unsupported registered bases: ${address}, STETH`),
+  );
+  assert.deepEqual(visited, ["USDE", "SUSDE"]);
+
+  visited.length = 0;
+  const failure = new Error("Request failed");
+  await assert.rejects(
+    runUSDCWithdrawalForBases({
+      bases: "all",
+      actionName: "Requesting withdrawals",
+      options,
+      fn: async ({ base }) => {
+        visited.push(base);
+        if (base === "USDE") throw failure;
+      },
+    }),
+    (error) => {
+      assert.match(error.message, new RegExp(`failed for 1 base.*${address}`));
+      assert.equal(error.errors[0].cause, failure);
+      return true;
+    },
+  );
+  assert.deepEqual(visited, ["USDE", "PYUSD", "SUSDE"]);
+
+  visited.length = 0;
+  await assert.rejects(
+    runUSDCWithdrawalForBases({
+      bases: `USDE,${address},SUSDE`,
+      actionName: "Claiming withdrawals",
+      options,
+      fn: async ({ base }) => visited.push(base),
+    }),
+    /Unsupported base asset/,
+  );
+  assert.deepEqual(visited, []);
 });
 
 test("USDC discovery propagates call failures while legacy discovery can fall back", async () => {
@@ -224,7 +281,10 @@ test("USDC discovery propagates call failures while legacy discovery can fall ba
       usdcWithdrawBases({ arm, ethenaOnly: true }),
       (error) => error === failure,
     );
-    assert.deepEqual(await usdcWithdrawBases({ arm }), ["PYUSD", "USDG"]);
+    assert.deepEqual((await usdcWithdrawBases({ arm })).bases, [
+      "PYUSD",
+      "USDG",
+    ]);
     assert.deepEqual(await getArmBaseSymbols({ arm, armName: "USDC" }), [
       "PYUSD",
     ]);
@@ -234,10 +294,10 @@ test("USDC discovery propagates call failures while legacy discovery can fall ba
     /does not expose getBaseAssets/,
   );
   const emptyArm = { getBaseAssets: async () => [] };
-  assert.deepEqual(
-    await usdcWithdrawBases({ arm: emptyArm, bases: "all" }),
-    [],
-  );
+  assert.deepEqual(await usdcWithdrawBases({ arm: emptyArm, bases: "all" }), {
+    bases: [],
+    skippedBases: [],
+  });
 });
 
 test("RFQ uses the entire USDe request, preserves 18/6 decimal amounts and exact adapter addresses", async () => {

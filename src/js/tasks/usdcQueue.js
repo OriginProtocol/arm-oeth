@@ -1,4 +1,5 @@
 const { getArmBaseSymbols, normalizeBaseSymbol } = require("../utils/arm");
+const { runForBases } = require("../utils/priceActionUtils");
 const {
   requestPaxosWithdrawals,
   claimPaxosWithdrawals,
@@ -25,24 +26,50 @@ const usdcWithdrawBases = async ({
   ethenaOnly = false,
   bases = ethenaOnly ? "all" : DEFAULT_USDC_WITHDRAW_BASES,
 }) => {
-  const discovered = bases === "all";
-  const symbols = discovered
-    ? await getArmBaseSymbols({
-        arm,
-        armName: "USDC",
-        allowLegacyFallback: false,
-      })
-    : String(bases)
-        .split(",")
-        .map((base) => base.trim());
   const allowed = ethenaOnly ? ethenaBases : supportedBases;
-  return [...new Set(symbols.map(normalizeBaseSymbol))].filter((base) => {
-    if (allowed.includes(base)) return true;
-    if (discovered && ethenaOnly) return false;
-    throw new Error(
-      `Unsupported ${ethenaOnly ? "Ethena " : ""}USDC withdrawal base ${base}`,
-    );
+  if (bases === "all") {
+    const symbols = [
+      ...new Set(
+        await getArmBaseSymbols({
+          arm,
+          armName: "USDC",
+          allowLegacyFallback: false,
+        }),
+      ),
+    ];
+    return {
+      bases: symbols.filter((base) => allowed.includes(base)),
+      skippedBases: symbols.filter((base) => !supportedBases.includes(base)),
+    };
+  }
+
+  const explicit = [
+    ...new Set(
+      String(bases)
+        .split(",")
+        .map((base) => normalizeBaseSymbol(base.trim())),
+    ),
+  ];
+  for (const base of explicit) {
+    if (!allowed.includes(base))
+      throw new Error(
+        `Unsupported ${ethenaOnly ? "Ethena " : ""}USDC withdrawal base ${base}`,
+      );
+  }
+  return { bases: explicit, skippedBases: [] };
+};
+
+const runUSDCWithdrawalForBases = async ({
+  bases,
+  ethenaOnly = false,
+  ...runOptions
+}) => {
+  const selection = await usdcWithdrawBases({
+    arm: runOptions.options.arm,
+    bases,
+    ethenaOnly,
   });
+  return runForBases({ ...runOptions, ...selection });
 };
 
 const route = (options, paxos, ethena) => {
@@ -61,6 +88,7 @@ const claimUSDCWithdrawals = (options) =>
 module.exports = {
   DEFAULT_USDC_WITHDRAW_BASES,
   usdcWithdrawBases,
+  runUSDCWithdrawalForBases,
   requestUSDCWithdrawals,
   claimUSDCWithdrawals,
   usdcWithdrawalProtocol,
