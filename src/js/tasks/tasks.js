@@ -704,14 +704,20 @@ task("collectFees").setAction(async (_, __, runSuper) => {
 subtask("collectRewards", "Collect rewards")
   .addParam(
     "arm",
-    "The name of the ARM to collect rewards for. eg Lido or EtherFi",
+    "The ARM to collect rewards for: Lido, EtherFi, or USDC",
     undefined,
     types.string,
   )
-  .setAction(async ({ arm }) => {
+  .addOptionalParam(
+    "tokens",
+    "Comma-separated reward token addresses (required for USDC)",
+    undefined,
+    types.string,
+  )
+  .setAction(async ({ arm, tokens }) => {
     const signer = await getSigner();
 
-    await collectMorphoRewards({ arm, signer });
+    await collectMorphoRewards({ arm, tokens, signer });
   });
 task("collectRewards").setAction(async (_, __, runSuper) => {
   return runSuper();
