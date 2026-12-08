@@ -9,6 +9,7 @@ const etherFiARMAbi = require("../../../abis/EtherFiARM.json");
 
 action({
   name: "setPricesEtherFi",
+  talosOnly: true,
   description: "Set prices for EtherFi ARM",
   chains: [1],
   // Price points are operator-overridable from the scheduled command in

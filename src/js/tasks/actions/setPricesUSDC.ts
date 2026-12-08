@@ -10,6 +10,7 @@ const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 const registerSetPricesUSDCAction = (base: "PYUSD" | "USDG") =>
   action({
     name: `setPricesUSDC${base}`,
+    talosOnly: true,
     description: `Set ${base} prices for USDC ARM`,
     chains: [1],
     // Price points are operator-overridable from the scheduled command in

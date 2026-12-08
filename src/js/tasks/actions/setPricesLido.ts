@@ -9,6 +9,7 @@ const lidoARMAbi = require("../../../abis/LidoARM.json");
 
 action({
   name: "setPricesLido",
+  talosOnly: true,
   description: "Set prices for Lido ARM",
   chains: [1],
   // Price points are operator-overridable from the scheduled command in
