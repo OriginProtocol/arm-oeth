@@ -150,7 +150,8 @@ pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
 - **Settlement:** releases eligible sUSDe cooldowns, gets a USDC/USDe RFQ for each
   whole request, validates its addresses, exact amount and fee bound, confirms
   `authorizeOrder`, then submits that exact order with EIP-1271 to Ethena's API.
-  `--max-requests` defaults to 20 inspected requests per adapter per run;
+  `--max-requests` defaults to 20 settlement attempts per adapter per run.
+  Already-executed requests awaiting a claim do not count toward the limit.
   `--order-ttl` defaults to 120 seconds and cannot exceed 900 seconds.
 - **Claim:** sums only whole executed requests in the contiguous FIFO prefix,
   then claims their shares through the ARM. For Ethena, `--min-amount` (default

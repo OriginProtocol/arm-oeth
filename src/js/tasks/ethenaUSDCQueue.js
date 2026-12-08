@@ -106,9 +106,8 @@ const requestEthenaUSDCWithdrawals = async (options) =>
   requestForContext(await context(options), options);
 
 // One request is a resumable state machine. API success alone never marks it settled.
-const settleRequest = async (ctx, id) => {
-  let request = await ctx.adapter.requests(id);
-  if (request.shares === 0n || (await ctx.adapter.orderExecuted(id))) return;
+const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
+  let request = initialRequest;
   let block = await ctx.provider.getBlock("latest");
   if (request.unstaker !== ZeroAddress) {
     const blockTag = { blockTag: block.number };
@@ -183,19 +182,29 @@ const settleRequest = async (ctx, id) => {
   ctx.log(`Ethena request ${id} submitted: ${JSON.stringify(response)}`);
 };
 
+const settleRequest = async (ctx, id) => {
+  const request = await ctx.adapter.requests(id);
+  if (request.shares === 0n || (await ctx.adapter.orderExecuted(id)))
+    return false;
+  await settleUnexecutedRequest(ctx, id, request);
+  return true;
+};
+
 const settlePendingRequests = async (ctx, { maxRequests } = {}) => {
   const limit = positiveInteger(maxRequests ?? 20, "maxRequests", 1000);
   const start = await ctx.adapter.nextPendingIndex();
   const total = await ctx.adapter.totalRequests();
   const failures = [];
-  for (let id = start; id < total && id < start + BigInt(limit); id++) {
+  let attempts = 0;
+  for (let id = start; id < total && attempts < limit; id++) {
     try {
-      await settleRequest(ctx, id);
+      if (!(await settleRequest(ctx, id))) continue;
     } catch (error) {
       const message = `Ethena ${ctx.baseSymbol} request ${id}: ${error?.message ?? String(error)}`;
       ctx.logError(message);
       failures.push(new Error(message, { cause: error }));
     }
+    attempts++;
   }
   if (failures.length > 0)
     throw new AggregateError(

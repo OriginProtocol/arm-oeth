@@ -431,6 +431,27 @@ test("ready USDe or zero-day sUSDe requests confirm authorization before API sub
   assert.equal(calls.find((call) => call.quote).quote, 100n * 10n ** 18n);
 });
 
+test("executed requests leave room to settle the next request and reach the claim minimum", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request(), request());
+
+  await settlePendingRequests(ctx, { maxRequests: 1 });
+  executed.add(0);
+  await claimReadyRequests(ctx, { minAmount: 150 });
+  assert.equal(
+    calls.some((call) => call.claim),
+    false,
+  );
+
+  await settlePendingRequests(ctx, { maxRequests: 1 });
+  assert.notEqual(requests[1].orderHash, ZeroHash);
+  assert.equal(requests[2].orderHash, ZeroHash);
+
+  executed.add(1);
+  await claimReadyRequests(ctx, { minAmount: 150 });
+  assert.equal(calls.find((call) => call.claim).claim, 160n * 10n ** 18n);
+});
+
 test("settlement continues across failed requests and bases, then reports failure", async () => {
   const usde = fixture();
   const susde = fixture();

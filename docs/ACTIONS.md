@@ -162,7 +162,7 @@ The settlement action accepts the following flags.
 | Flag                | Default  | Description                                                          |
 | ------------------- | -------- | -------------------------------------------------------------------- |
 | `--bases`           | `all`    | Discover registered Ethena bases or select `USDE`, `SUSDE`, or both. |
-| `--max-requests`    | `20`     | Maximum pending requests to inspect per adapter.                     |
+| `--max-requests`    | `20`     | Maximum settlement attempts per adapter, excluding executed requests. |
 | `--order-ttl`       | `120`    | RFQ validity in seconds, up to 900.                                  |
 | `--lookback-blocks` | `10_000` | Blocks to search when recovering an existing RFQ authorization.      |
 
