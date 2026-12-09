@@ -1,6 +1,12 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { Interface, ZeroAddress, ZeroHash, keccak256 } = require("ethers");
+const {
+  AbiCoder,
+  Interface,
+  ZeroAddress,
+  ZeroHash,
+  keccak256,
+} = require("ethers");
 const { ProviderError } = require("hardhat/internal/core/providers/errors");
 const { mainnet } = require("../../src/js/utils/addresses");
 const { getArmBaseSymbols } = require("../../src/js/utils/arm");
@@ -9,9 +15,11 @@ const {
   ADAPTER_ABI,
   buildOrder,
   createEthenaClient,
+  estimateRedeemGasUSDC,
   recoverOrder,
 } = require("../../src/js/utils/ethenaUSDC");
 const {
+  DEFAULT_ETHENA_GAS_TOLERANCE,
   settlePendingRequests,
   settleRequest,
   claimReadyRequests,
@@ -376,6 +384,137 @@ test("request amounts use 18-decimal shares and liquidity thresholds use 6-decim
     requestForContext(ctx, {}, async () => 1n),
     rpcError,
   );
+});
+
+const redeemCostFixture = ({
+  fee = 2n,
+  gas = 1_500_000n,
+  grossAssets = 10_000_000_000n,
+} = {}) => {
+  const { ctx, calls } = fixture();
+  ctx.baseSymbol = "USDE";
+  Object.assign(ctx.adapter, {
+    expectedRedeemFeeBps: async () => 2n,
+    expectedRedeemGasUSDC: async () => 1_000_000n,
+    MAX_USDE_PER_REQUEST: async () => 10_000_000n * 10n ** 18n,
+    convertToAssets: async () => grossAssets,
+    setExpectedRedeemCosts: async (newFee, newGas) => {
+      calls.push([newFee, newGas]);
+      return { name: "costs" };
+    },
+  });
+  ctx.api.redeemFeeBps = async (benefactor) => {
+    assert.equal(benefactor, address);
+    return fee;
+  };
+  ctx.estimateGasUSDC = async () => gas;
+  ctx.confirm = async ({ name }) => calls.push("confirmed " + name);
+  ctx.arm.requestBaseAssetRedeem = Object.assign(
+    async () => {
+      calls.push("request");
+      return { name: "request" };
+    },
+    {
+      staticCall: async (_, amount) => {
+        calls.push("simulate");
+        return [amount, 0n];
+      },
+    },
+  );
+  return {
+    calls,
+    run: (tolerance = DEFAULT_ETHENA_GAS_TOLERANCE) =>
+      requestForContext(
+        ctx,
+        { tolerance },
+        async () => grossAssets * 10n ** 12n,
+      ),
+  };
+};
+
+test("Ethena refreshes costs on the gas tolerance boundary or any fee change", async () => {
+  for (const [estimate, tolerance, expectedCosts] of [
+    [{ gas: 1_499_999n }, undefined, null],
+    [{ gas: 1_500_000n }, undefined, [2n, 1_500_000n]],
+    [{ gas: 500_000n }, undefined, [2n, 500_000n]],
+    [{ gas: 1_500_000n }, "0.75", null],
+    [{ gas: 1_250_000n }, "0.25", [2n, 1_250_000n]],
+    [{ gas: 1_000_000n }, "0", null],
+    [{ fee: 3n, gas: 1_200_000n }, "0.75", [3n, 1_200_000n]],
+  ]) {
+    const { calls, run } = redeemCostFixture(estimate);
+    await run(tolerance);
+    const update = expectedCosts ? [expectedCosts, "confirmed costs"] : [];
+    assert.deepEqual(calls, [
+      ...update,
+      "simulate",
+      "request",
+      "confirmed request",
+    ]);
+  }
+});
+
+test("Ethena skips requests whose fresh estimates exceed the adapter limits", async () => {
+  for (const estimate of [
+    { gas: 1_100_000n, grossAssets: 1_300_000_000n },
+    { gas: 10_000_001n },
+    { fee: 11n },
+  ]) {
+    const { calls, run } = redeemCostFixture(estimate);
+    await run("0.5");
+    assert.deepEqual(calls, []);
+  }
+  await assert.rejects(redeemCostFixture().run("-0.5"), /nonnegative/);
+});
+
+test("Ethena client reads the USDC fee for the adapter benefactor", async () => {
+  const api = createEthenaClient("https://example.invalid", async (config) => {
+    assert.equal(config.url, "/fees");
+    assert.deepEqual(config.params, { benefactor: address });
+    return {
+      status: 200,
+      data: {
+        fees: [
+          { token: "USDT", fee_bps: 9 },
+          { token: "USDC", fee_bps: 3 },
+        ],
+      },
+    };
+  });
+  assert.equal(await api.redeemFeeBps(address), 3n);
+
+  const invalid = createEthenaClient("https://example.invalid", async () => ({
+    status: 200,
+    data: { fees: [{ token: "USDC", fee_bps: 0.1 }] },
+  }));
+  await assert.rejects(invalid.redeemFeeBps(address), /fee unavailable/);
+});
+
+test("Ethena relayer gas estimate converts wei to USDC with both feeds", async () => {
+  const abi = new Interface([
+    "function decimals() view returns (uint8)",
+    "function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)",
+  ]);
+  const coder = AbiCoder.defaultAbiCoder();
+  const provider = {
+    getBlock: async () => ({ number: 42, timestamp: 10_000 }),
+    getFeeData: async () => ({ gasPrice: 2_000_000_000n }),
+    call: async ({ to, data, blockTag }) => {
+      assert.equal(blockTag, 42);
+      if (data === abi.getFunction("decimals").selector)
+        return coder.encode(["uint8"], [8]);
+      const price = to.toLowerCase().startsWith("0x5f4e")
+        ? 3000n * 10n ** 8n
+        : 96_000_000n;
+      return coder.encode(
+        ["uint80", "int256", "uint256", "uint256", "uint80"],
+        [1, price, 9_000, 9_000, 1],
+      );
+    },
+  };
+  assert.equal(await estimateRedeemGasUSDC(provider), 1_250_000n);
+  provider.getBlock = async () => ({ number: 42, timestamp: 20_000 });
+  await assert.rejects(estimateRedeemGasUSDC(provider), /stale ETH\/USD price/);
 });
 
 test("automatic requests skip expected Hardhat reverts and surface other failures", async () => {
