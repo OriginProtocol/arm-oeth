@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.36;
 
-import {SafeERC20, IERC20 as OZERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IStakedUSDe} from "../Interfaces.sol";
 import {EthenaUnstaker} from "../EthenaUnstaker.sol";
 import {AbstractEthenaUSDCAssetAdapter} from "./AbstractEthenaUSDCAssetAdapter.sol";
@@ -9,7 +10,7 @@ import {AbstractEthenaUSDCAssetAdapter} from "./AbstractEthenaUSDCAssetAdapter.s
 /// @notice Redeems sUSDe into USDe, then settles USDC through Ethena's mint/redeem service.
 /// @dev Supports both zero cooldown ERC4626 redemption and parallel native cooldown requests.
 contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
-    using SafeERC20 for OZERC20;
+    using SafeERC20 for IERC20;
 
     IStakedUSDe public immutable susde;
     mapping(uint256 requestId => uint256 usdeAmount) private unstakeRemainders;
@@ -36,18 +37,18 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
         uint256 maxShares = susde.convertToShares(MAX_USDE_PER_REQUEST);
         if (shares > maxShares) shares = maxShares;
         if (susde.cooldownDuration() == 0) {
-            OZERC20(address(susde)).safeTransferFrom(arm, address(this), shares);
+            IERC20(address(susde)).safeTransferFrom(arm, address(this), shares);
             uint256 beforeBalance = usde.balanceOf(address(this));
             susde.redeem(shares, address(this), address(this));
             uint256 received = usde.balanceOf(address(this)) - beforeBalance;
             uint256 rounded = _roundRFQAmount(received);
-            if (received > rounded) OZERC20(address(usde)).safeTransfer(arm, received - rounded);
+            if (received > rounded) usde.safeTransfer(arm, received - rounded);
             return _queue(shares, rounded, address(0));
         }
 
         // Each request has an isolated cooldown: later requests cannot reset earlier withdrawal times.
         EthenaUnstaker unstaker = new EthenaUnstaker(address(this), susde);
-        OZERC20(address(susde)).safeTransferFrom(arm, address(unstaker), shares);
+        IERC20(address(susde)).safeTransferFrom(arm, address(unstaker), shares);
         uint256 amount = unstaker.requestUnstake(shares);
         uint256 roundedAmount = _roundRFQAmount(amount);
         if (amount > roundedAmount) unstakeRemainders[totalRequests] = amount - roundedAmount;
@@ -75,7 +76,7 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
         );
         if (remainder > 0) {
             delete unstakeRemainders[requestId];
-            OZERC20(address(usde)).safeTransfer(arm, remainder);
+            usde.safeTransfer(arm, remainder);
         }
     }
 }

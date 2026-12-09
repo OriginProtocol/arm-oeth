@@ -3,9 +3,10 @@ pragma solidity ^0.8.36;
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
-import {SafeERC20, IERC20 as OZERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC20, IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {IAssetAdapter, IERC20, IEthenaMinting} from "../Interfaces.sol";
+import {IAssetAdapter, IEthenaMinting} from "../Interfaces.sol";
 import {MultiAssetARM} from "../MultiAssetARM.sol";
 import {OwnableOperable} from "../OwnableOperable.sol";
 
@@ -13,7 +14,7 @@ import {OwnableOperable} from "../OwnableOperable.sol";
 /// @dev The operator approves an exact RFQ order on-chain. Ethena's REDEEMER_ROLE relayer executes it
 ///      using EIP1271, then the ARM claims USDC. Each adapter proxy must be whitelisted by Ethena.
 abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOperable {
-    using SafeERC20 for OZERC20;
+    using SafeERC20 for IERC20;
 
     uint256 internal constant USDE_SCALE = 1e12;
     uint256 internal constant MAX_EXPECTED_REDEEM_GAS_USDC = 10e6;
@@ -61,7 +62,9 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         usde = IERC20(_usde);
         usdc = IERC20(_usdc);
         minting = IEthenaMinting(_minting);
-        require(usde.decimals() == 18 && usdc.decimals() == 6, "Adapter: invalid decimals");
+        require(
+            IERC20Metadata(_usde).decimals() == 18 && IERC20Metadata(_usdc).decimals() == 6, "Adapter: invalid decimals"
+        );
         require(minting.usde() == _usde, "Adapter: invalid USDe");
         _setOwner(address(0));
         _disableInitializers();
@@ -94,7 +97,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         _initOwnableOperable(_operator);
         _setMaxRedeemFee(_maxRedeemFeeBps);
         _setExpectedRedeemCosts(_expectedRedeemFeeBps, _expectedRedeemGasUSDC);
-        OZERC20(address(usde)).forceApprove(address(minting), type(uint256).max);
+        usde.forceApprove(address(minting), type(uint256).max);
     }
 
     /// @param feeBps Maximum RFQ discount, e.g. 10 = 0.1%, 100 = 1%.
@@ -225,7 +228,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         }
         require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");
         nextPendingIndex = cursor;
-        OZERC20(address(usdc)).safeTransfer(arm, assetsReceived);
+        usdc.safeTransfer(arm, assetsReceived);
     }
 
     /// @notice Encode an unwind command for the shares argument of ARM.claimBaseAssetRedeem.
@@ -252,7 +255,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         uint256 amountReturned = request.usdeAmount;
         delete requests[id];
         nextPendingIndex = id + 1;
-        OZERC20(address(usde)).safeTransfer(arm, amountReturned);
+        usde.safeTransfer(arm, amountReturned);
         emit RedeemUnwound(id, amountReturned, assetsExpected);
         return (sharesClaimed, assetsExpected, 0);
     }
