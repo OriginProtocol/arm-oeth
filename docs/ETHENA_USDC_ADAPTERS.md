@@ -9,8 +9,9 @@ USDC has 6. Register USDe with `peggedToLiquidityAsset=true` and sUSDe with
 
 1. The ARM operator calls `requestBaseAssetRedeem(base, shares)`. USDe is pulled
    into its adapter. For sUSDe, the adapter reads `cooldownDuration()` on every
-   request. At zero it calls ERC4626 `redeem` and holds USDe immediately. At a
-   positive duration it creates an isolated `EthenaUnstaker` and starts a native
+   request. At zero it calls ERC4626 `withdraw` for the rounded USDe amount,
+   burning only the required shares from the ARM. At a positive duration it
+   creates an isolated `EthenaUnstaker` and starts a native
    cooldown; subsequent requests cannot extend earlier cooldowns.
 2. For a native cooldown, the adapter operator calls `claimUnstake(requestId)`
    when it matures or immediately if Ethena turns cooldowns off by setting the
@@ -59,9 +60,11 @@ of a single RFQ. Available Ethena capacity can still be lower.
 The adapters round the RFQ amount down to nine significant digits to match
 Ethena's live RFQ amounts. For example, 1,000.123459 USDe is queued as
 1,000.12345 USDe. A USDe request transfers and queues only the rounded amount,
-leaving the remainder in the ARM. An sUSDe request redeems the capped share amount,
-queues the rounded underlying USDe amount, and returns the remainder to the ARM
-when it receives the USDe. For a native cooldown this happens at `claimUnstake`.
+leaving the remainder in the ARM. A zero-cooldown sUSDe request withdraws
+exactly the rounded USDe amount and leaves the unused sUSDe shares in the ARM.
+With a native cooldown, the adapter cools down the capped share amount, queues
+the rounded USDe amount, and returns the USDe remainder to the ARM at
+`claimUnstake`.
 Gas is deducted once per request. Requests revert atomically if estimated
 proceeds are zero or below the minimum output accepted at authorization.
 Updating the estimates affects only new requests.

@@ -37,13 +37,11 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
         uint256 maxShares = susde.convertToShares(MAX_USDE_PER_REQUEST);
         if (shares > maxShares) shares = maxShares;
         if (susde.cooldownDuration() == 0) {
-            IERC20(address(susde)).safeTransferFrom(arm, address(this), shares);
-            uint256 beforeBalance = usde.balanceOf(address(this));
-            susde.redeem(shares, address(this), address(this));
-            uint256 received = usde.balanceOf(address(this)) - beforeBalance;
-            uint256 rounded = _roundRFQAmount(received);
-            if (received > rounded) usde.safeTransfer(arm, received - rounded);
-            return _queue(shares, rounded, address(0));
+            uint256 rounded = _roundRFQAmount(susde.previewRedeem(shares));
+            require(rounded >= USDE_SCALE, "Adapter: amount too small");
+            uint256 sharesBurned = susde.withdraw(rounded, address(this), arm);
+            require(sharesBurned <= shares, "Adapter: too many shares burned");
+            return _queue(sharesBurned, rounded, address(0));
         }
 
         // Each request has an isolated cooldown: later requests cannot reset earlier withdrawal times.

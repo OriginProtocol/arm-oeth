@@ -643,10 +643,9 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         }
     }
 
-    function test_RoundsRFQAmountAndReturnsRemainder_AllModes() public {
+    function test_RoundsRFQAmountAndPreservesRemainder_AllModes() public {
         uint256 underlying = 1_000.123459e18;
         uint128 rounded = 1_000.12345e18;
-        uint256 remainder = underlying - rounded;
         for (uint256 mode; mode < 3; ++mode) {
             AbstractEthenaUSDCAssetAdapter adapter =
                 mode == 0 ? AbstractEthenaUSDCAssetAdapter(address(usdeAdapter)) : susdeAdapter;
@@ -661,18 +660,27 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
             uint256 beforeUSDe = usde.balanceOf(address(arm));
             uint256 id = adapter.totalRequests();
             (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(base, shares);
-            assertEq(requested, mode == 0 ? rounded : shares);
+            assertEq(requested, mode == 0 ? rounded : mode == 1 ? susde.previewWithdraw(rounded) : shares);
             assertEq(expected, rounded / 1e12);
-            (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
-            assertEq(queuedShares, requested);
-            assertEq(queuedAmount, rounded);
+            {
+                (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
+                assertEq(queuedShares, requested);
+                assertEq(queuedAmount, rounded);
+            }
             if (mode == 2) {
                 assertEq(usde.balanceOf(address(arm)), beforeUSDe);
                 assertEq(usde.balanceOf(address(adapter)), 0);
                 vm.warp(block.timestamp + 1 days);
                 susdeAdapter.claimUnstake(id);
             }
-            assertEq(usde.balanceOf(address(arm)), (mode == 0 ? beforeUSDe - underlying : beforeUSDe) + remainder);
+            if (mode == 1) {
+                assertLt(requested, shares, "rounding leaves sUSDe in the ARM");
+                assertEq(susde.balanceOf(address(arm)), shares - requested, "only required sUSDe burned");
+                assertEq(usde.balanceOf(address(arm)), beforeUSDe, "ARM receives no USDe remainder");
+            } else {
+                uint256 remainingUSDe = mode == 0 ? beforeUSDe - rounded : beforeUSDe + (underlying - rounded);
+                assertEq(usde.balanceOf(address(arm)), remainingUSDe);
+            }
             assertEq(usde.balanceOf(address(adapter)), rounded);
             _settle(adapter, id, rounded, uint128(expected));
             arm.claimBaseAssetRedeem(base, requested);
