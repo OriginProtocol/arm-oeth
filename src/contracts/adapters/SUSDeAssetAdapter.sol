@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.36;
 
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IStakedUSDe} from "../Interfaces.sol";
@@ -14,12 +15,18 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
 
     IStakedUSDe public immutable susde;
     mapping(uint256 requestId => uint256 usdeAmount) private unstakeRemainders;
+    address private unstakerImplementation;
 
     constructor(address _arm, address _usde, address _usdc, address _minting, address _susde)
         AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting)
     {
         susde = IStakedUSDe(_susde);
         require(susde.asset() == _usde, "Adapter: invalid sUSDe");
+    }
+
+    function _initializeAdapter() internal override {
+        // Initialization runs in the adapter proxy, which owns the unstaker's cooldown and claim flow.
+        unstakerImplementation = address(new EthenaUnstaker(address(this), susde));
     }
 
     /// @notice sUSDe exchange rate at dollar parity in USDC units. 1e6 = 1 USDC before fees.
@@ -45,7 +52,7 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
         }
 
         // Each request has an isolated cooldown: later requests cannot reset earlier withdrawal times.
-        EthenaUnstaker unstaker = new EthenaUnstaker(address(this), susde);
+        EthenaUnstaker unstaker = EthenaUnstaker(Clones.clone(unstakerImplementation));
         IERC20(address(susde)).safeTransferFrom(arm, address(unstaker), shares);
         uint256 amount = unstaker.requestUnstake(shares);
         uint256 roundedAmount = _roundRFQAmount(amount);
