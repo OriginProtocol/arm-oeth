@@ -16,10 +16,13 @@ const {
   MINTING_ABI,
   positiveInteger,
   createEthenaClient,
+  estimateRedeemGasUSDC,
   buildOrder,
   recoverOrder,
 } = require("../utils/ethenaUSDC");
 const log = require("../utils/logger")("task:ethenaUSDCQueue");
+const DEFAULT_ETHENA_GAS_TOLERANCE = "0.5";
+const MAX_EXPECTED_REDEEM_GAS_USDC = 10000000n;
 
 const context = async (options) => {
   const { signer, arm } = options;
@@ -53,11 +56,61 @@ const context = async (options) => {
     ),
     provider: signer.provider,
     api: createEthenaClient(),
+    estimateGasUSDC: () => estimateRedeemGasUSDC(signer.provider),
     confirm: logTxDetails,
     log,
     logError: options.logError ?? console.error,
   };
 };
+
+async function refreshRedeemCosts(ctx, amount, tolerance) {
+  const gasTolerance = parseUnits(tolerance.toString(), 6);
+  if (gasTolerance < 0n)
+    throw new Error("Ethena gas tolerance must be nonnegative");
+
+  const [expectedFee, expectedGas, maxFee, maxUSDe, grossAssets, fee, gas] =
+    await Promise.all([
+      ctx.adapter.expectedRedeemFeeBps(),
+      ctx.adapter.expectedRedeemGasUSDC(),
+      ctx.adapter.maxRedeemFeeBps(),
+      ctx.adapter.MAX_USDE_PER_REQUEST(),
+      ctx.adapter.convertToAssets(amount),
+      ctx.adapter.getAddress().then((address) => ctx.api.redeemFeeBps(address)),
+      ctx.estimateGasUSDC(),
+    ]);
+
+  // Mirror the request cap and RFQ precision at USDC atomic-unit precision.
+  const maxAssets = maxUSDe / 10n ** 12n;
+  const cappedAssets = grossAssets < maxAssets ? grossAssets : maxAssets;
+  const rfqUnit =
+    10n ** BigInt(Math.max(0, cappedAssets.toString().length - 9));
+  const rfqAssets = (cappedAssets / rfqUnit) * rfqUnit;
+  const afterFee = (rfqAssets * (10000n - fee)) / 10000n;
+  const minAssets = (rfqAssets * (10000n - maxFee)) / 10000n;
+  if (
+    fee > maxFee ||
+    gas > MAX_EXPECTED_REDEEM_GAS_USDC ||
+    (gas > 0n && fee === maxFee) ||
+    afterFee <= gas ||
+    afterFee - gas < minAssets
+  ) {
+    ctx.log(
+      "Skipping " +
+        ctx.baseSymbol +
+        " redemption: fresh Ethena cost estimate exceeds adapter limits",
+    );
+    return false;
+  }
+
+  const gasDelta = gas > expectedGas ? gas - expectedGas : expectedGas - gas;
+  if (fee !== expectedFee || (gasDelta > 0n && gasDelta >= gasTolerance)) {
+    await ctx.confirm(
+      await ctx.adapter.setExpectedRedeemCosts(fee, gas),
+      "setExpectedRedeemCosts",
+    );
+  }
+  return true;
+}
 
 const requestForContext = async (
   ctx,
@@ -73,6 +126,11 @@ const requestForContext = async (
           liquidityDecimals: 6,
         });
   if (!amount) return;
+  if (
+    options.tolerance !== undefined &&
+    !(await refreshRedeemCosts(ctx, amount, options.tolerance))
+  )
+    return;
   const requestRedeem = ctx.arm.requestBaseAssetRedeem;
   let sharesRequested;
   try {
@@ -253,6 +311,7 @@ const claimEthenaUSDCWithdrawals = async (options) =>
   claimReadyRequests(await context(options), options);
 
 module.exports = {
+  DEFAULT_ETHENA_GAS_TOLERANCE,
   requestEthenaUSDCWithdrawals,
   settleEthenaUSDCWithdrawals,
   claimEthenaUSDCWithdrawals,

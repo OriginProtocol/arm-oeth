@@ -131,6 +131,14 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 ## USDC ARM — mainnet
 
+When `autoRequestUSDCWithdraw` selects USDE or SUSDE, it reads the adapter's
+Ethena USDC fee schedule and estimates Ethena's relayer gas cost from a
+200,000-gas budget, the current Ethereum gas price, and the ETH/USDC exchange
+rate. The estimate is refreshed before queuing when the fee changes or the
+gas estimate moves by at least `--tolerance` USDC (default `0.5`). Requests
+whose fresh cost estimate exceeds the adapter's limits are skipped.
+`--tolerance` applies only to Ethena requests.
+
 | Action                     | Cron          | Description                                                                         |
 | -------------------------- | ------------- | ----------------------------------------------------------------------------------- |
 | `autoRequestUSDCWithdraw`  | `14 * * * *`  | Submit Paxos redemptions by default. Queue Ethena redemptions when selected.        |
