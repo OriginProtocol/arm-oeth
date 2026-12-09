@@ -8,8 +8,9 @@ import {Resolver} from "script/deploy/helpers/Resolver.sol";
 import {State} from "script/deploy/helpers/DeploymentTypes.sol";
 import {$045_DeployUSDCEthenaAdaptersScript} from "script/deploy/mainnet/045_DeployUSDCEthenaAdaptersScript.s.sol";
 import {Mainnet} from "contracts/utils/Addresses.sol";
-import {IERC20, IStakedUSDe, IEthenaMinting} from "contracts/Interfaces.sol";
+import {IERC20, IStakedUSDe, IEthenaMinting, UserCooldown} from "contracts/Interfaces.sol";
 import {Proxy} from "contracts/Proxy.sol";
+import {EthenaUnstaker} from "contracts/EthenaUnstaker.sol";
 import {USDeAssetAdapter} from "contracts/adapters/USDeAssetAdapter.sol";
 import {SUSDeAssetAdapter} from "contracts/adapters/SUSDeAssetAdapter.sol";
 import {AbstractEthenaUSDCAssetAdapter} from "contracts/adapters/AbstractEthenaUSDCAssetAdapter.sol";
@@ -239,6 +240,38 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         vm.warp(block.timestamp + 1 days);
         susdeAdapter.claimUnstake(0);
         _settle(susdeAdapter, 100e18, IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)));
+    }
+
+    function test_SUSDe_NativeCooldown_ClonesMatureIndependently() public {
+        vm.prank(IEthenaAdmin(Mainnet.SUSDE).owner());
+        IEthenaAdmin(Mainnet.SUSDE).setCooldownDuration(1 days);
+        deal(Mainnet.SUSDE, address(this), 200e18);
+        IERC20(Mainnet.SUSDE).approve(address(susdeAdapter), 200e18);
+
+        susdeAdapter.requestRedeem(100e18);
+        vm.warp(block.timestamp + 1 hours);
+        susdeAdapter.requestRedeem(100e18);
+
+        (,, uint256 firstAmount, address firstUnstaker,,,) = susdeAdapter.requests(0);
+        (,, uint256 secondAmount, address secondUnstaker,,,) = susdeAdapter.requests(1);
+        assertNotEq(firstUnstaker, secondUnstaker);
+        assertEq(EthenaUnstaker(firstUnstaker).arm(), address(susdeAdapter));
+        assertEq(EthenaUnstaker(secondUnstaker).arm(), address(susdeAdapter));
+        IStakedUSDe susde = IStakedUSDe(Mainnet.SUSDE);
+        UserCooldown memory first = susde.cooldowns(firstUnstaker);
+        UserCooldown memory second = susde.cooldowns(secondUnstaker);
+        assertEq(second.cooldownEnd, first.cooldownEnd + 1 hours);
+
+        IERC20 usde = IERC20(Mainnet.USDE);
+        vm.warp(first.cooldownEnd);
+        susdeAdapter.claimUnstake(0);
+        assertEq(usde.balanceOf(address(susdeAdapter)), firstAmount);
+        vm.expectRevert(bytes4(keccak256("InvalidCooldown()")));
+        susdeAdapter.claimUnstake(1);
+
+        vm.warp(second.cooldownEnd);
+        susdeAdapter.claimUnstake(1);
+        assertEq(usde.balanceOf(address(susdeAdapter)), firstAmount + secondAmount);
     }
 
     function test_SUSDe_NativeCooldown_EthenaSettlementAfterCooldownIsDisabled() public {

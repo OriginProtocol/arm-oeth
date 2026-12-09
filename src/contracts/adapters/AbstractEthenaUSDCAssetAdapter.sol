@@ -97,7 +97,10 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         _setMaxRedeemFee(_maxRedeemFeeBps);
         _setExpectedRedeemCosts(_expectedRedeemFeeBps, _expectedRedeemGasUSDC);
         usde.forceApprove(address(minting), type(uint256).max);
+        _initializeAdapter();
     }
+
+    function _initializeAdapter() internal virtual {}
 
     /// @param feeBps Maximum RFQ discount, e.g. 10 = 0.1%, 100 = 1%.
     function setMaxRedeemFee(uint256 feeBps) external onlyOwner {

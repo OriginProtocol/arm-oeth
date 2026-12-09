@@ -11,8 +11,9 @@ USDC has 6. Register USDe with `peggedToLiquidityAsset=true` and sUSDe with
    into its adapter. For sUSDe, the adapter reads `cooldownDuration()` on every
    request. At zero it calls ERC4626 `withdraw` for the rounded USDe amount,
    burning only the required shares from the ARM. At a positive duration it
-   creates an isolated `EthenaUnstaker` and starts a native
-   cooldown; subsequent requests cannot extend earlier cooldowns.
+   creates a clone of its shared `EthenaUnstaker` implementation and starts a
+   native cooldown. Each clone has its own cooldown in Ethena, so subsequent
+   requests cannot extend earlier cooldowns.
 2. For a native cooldown, the adapter operator calls `claimUnstake(requestId)`
    when it matures or immediately if Ethena turns cooldowns off by setting the
    duration to zero. This moves the underlying USDe into the adapter. Zero-day
