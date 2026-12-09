@@ -6,8 +6,7 @@ import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {IERC20, IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {IAssetAdapter, IEthenaMinting} from "../Interfaces.sol";
-import {MultiAssetARM} from "../MultiAssetARM.sol";
+import {IARMBaseAssets, IAssetAdapter, IEthenaMinting} from "../Interfaces.sol";
 import {OwnableOperable} from "../OwnableOperable.sol";
 
 /// @notice Shared FIFO settlement of USDe into USDC through Ethena's whitelisted mint/redeem service.
@@ -261,7 +260,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     }
 
     function _requireRegisteredUSDe() internal view {
-        address[] memory bases = MultiAssetARM(payable(arm)).getBaseAssets();
+        address[] memory bases = IARMBaseAssets(arm).getBaseAssets();
         for (uint256 i; i < bases.length; ++i) {
             if (bases[i] == address(usde)) return;
         }

@@ -30,6 +30,10 @@ interface ILiquidityProviderARM is IERC20 {
     function lastTotalAssets() external returns (uint256 assets);
 }
 
+interface IARMBaseAssets {
+    function getBaseAssets() external view returns (address[] memory);
+}
+
 interface ICapManager {
     function postDepositHook(address liquidityProvider, uint256 assets) external;
 }
