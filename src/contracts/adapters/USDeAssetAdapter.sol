@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.36;
 
-import {SafeERC20, IERC20 as OZERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {AbstractEthenaUSDCAssetAdapter} from "./AbstractEthenaUSDCAssetAdapter.sol";
 
 /// @notice Redeems 18-decimal USDe into 6-decimal USDC through Ethena's mint/redeem service.
 contract USDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
-    using SafeERC20 for OZERC20;
+    using SafeERC20 for IERC20;
 
     constructor(address _arm, address _usde, address _usdc, address _minting)
         AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting)
@@ -26,7 +27,7 @@ contract USDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
         require(shares > 0, "Adapter: zero shares");
         if (shares > MAX_USDE_PER_REQUEST) shares = MAX_USDE_PER_REQUEST;
         uint256 amount = _roundRFQAmount(shares);
-        OZERC20(address(usde)).safeTransferFrom(arm, address(this), amount);
+        usde.safeTransferFrom(arm, address(this), amount);
         return _queue(amount, amount, address(0));
     }
 }
