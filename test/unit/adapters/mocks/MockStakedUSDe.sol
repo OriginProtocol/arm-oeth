@@ -91,7 +91,8 @@ contract MockStakedUSDe is ERC20 {
 
     /// @dev Burns the caller's sUSDe matching `assets` and records a cooldown for it.
     function cooldownAssets(uint256 assets) external returns (uint256 shares) {
-        shares = convertToShares(assets);
+        require(cooldownDuration > 0, "MockSUSDe: cooldown off");
+        shares = previewWithdraw(assets);
         _burn(msg.sender, shares);
         cooldowns[msg.sender].cooldownEnd = uint104(block.timestamp + cooldownDuration);
         cooldowns[msg.sender].underlyingAmount += uint152(assets);

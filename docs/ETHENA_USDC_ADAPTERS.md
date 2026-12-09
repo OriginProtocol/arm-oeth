@@ -61,11 +61,9 @@ of a single RFQ. Available Ethena capacity can still be lower.
 The adapters round the RFQ amount down to nine significant digits to match
 Ethena's live RFQ amounts. For example, 1,000.123459 USDe is queued as
 1,000.12345 USDe. A USDe request transfers and queues only the rounded amount,
-leaving the remainder in the ARM. A zero-cooldown sUSDe request withdraws
-exactly the rounded USDe amount and leaves the unused sUSDe shares in the ARM.
-With a native cooldown, the adapter cools down the capped share amount, queues
-the rounded USDe amount, and returns the USDe remainder to the ARM at
-`claimUnstake`.
+leaving the remainder in the ARM. An sUSDe request withdraws exactly the
+rounded USDe amount when there is no cooldown, or starts a native cooldown
+for that same amount. Both modes leave the unused sUSDe shares in the ARM.
 Gas is deducted once per request. Requests revert atomically if estimated
 proceeds are zero or below the minimum output accepted at authorization.
 Updating the estimates affects only new requests.

@@ -160,9 +160,9 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
     }
 
     function test_UnwindSUSDeReturnsUnderlyingAfterCooldown() public {
-        uint256 shares = 80e18 + 1e12;
+        uint256 shares = 80e18 + 1e11;
         susde.mint(address(arm), shares);
-        uint256 underlying = susde.convertToAssets(shares);
+        uint256 rounded = 100e18;
         arm.requestBaseAssetRedeem(address(susde), shares);
         address operator = makeAddr("ARM operator");
         arm.setOperator(operator);
@@ -185,7 +185,8 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
 
         vm.prank(operator);
         arm.claimBaseAssetRedeem(address(susde), command);
-        assertEq(usde.balanceOf(address(arm)), underlying);
+        assertEq(usde.balanceOf(address(arm)), rounded);
+        assertEq(susde.balanceOf(address(arm)), shares - susde.previewWithdraw(rounded));
         assertEq(usde.balanceOf(address(susdeAdapter)), 0);
         assertEq(susdeAdapter.nextPendingIndex(), 1);
         (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(address(susde));
@@ -651,6 +652,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
                 mode == 0 ? AbstractEthenaUSDCAssetAdapter(address(usdeAdapter)) : susdeAdapter;
             address base = mode == 0 ? address(usde) : address(susde);
             uint256 shares = mode == 0 ? underlying : susde.convertToShares(underlying);
+            uint256 beforeBase = IERC20(base).balanceOf(address(arm));
             if (mode == 0) {
                 usde.mint(address(arm), shares);
             } else {
@@ -660,7 +662,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
             uint256 beforeUSDe = usde.balanceOf(address(arm));
             uint256 id = adapter.totalRequests();
             (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(base, shares);
-            assertEq(requested, mode == 0 ? rounded : mode == 1 ? susde.previewWithdraw(rounded) : shares);
+            assertEq(requested, mode == 0 ? rounded : susde.previewWithdraw(rounded));
             assertEq(expected, rounded / 1e12);
             {
                 (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
@@ -673,14 +675,9 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
                 vm.warp(block.timestamp + 1 days);
                 susdeAdapter.claimUnstake(id);
             }
-            if (mode == 1) {
-                assertLt(requested, shares, "rounding leaves sUSDe in the ARM");
-                assertEq(susde.balanceOf(address(arm)), shares - requested, "only required sUSDe burned");
-                assertEq(usde.balanceOf(address(arm)), beforeUSDe, "ARM receives no USDe remainder");
-            } else {
-                uint256 remainingUSDe = mode == 0 ? beforeUSDe - rounded : beforeUSDe + (underlying - rounded);
-                assertEq(usde.balanceOf(address(arm)), remainingUSDe);
-            }
+            assertLt(requested, shares, "rounding leaves base assets in the ARM");
+            assertEq(IERC20(base).balanceOf(address(arm)), beforeBase + shares - requested);
+            assertEq(usde.balanceOf(address(arm)), mode == 0 ? beforeUSDe - rounded : beforeUSDe);
             assertEq(usde.balanceOf(address(adapter)), rounded);
             _settle(adapter, id, rounded, uint128(expected));
             arm.claimBaseAssetRedeem(base, requested);
