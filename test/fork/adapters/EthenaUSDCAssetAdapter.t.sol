@@ -62,9 +62,15 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     function _proxy(address impl) internal returns (address) {
         Proxy proxy = new Proxy();
         proxy.initialize(
-            impl, address(this), abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (address(this), 10, 0, 0))
+            impl, address(this), abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (address(this)))
         );
         return address(proxy);
+    }
+
+    // The direct adapter tests use this fixture as the ARM. Full flows use the deployed ARM proxy.
+    function baseAssetConfigs(address base) external view returns (AbstractARM.BaseAssetConfig memory config) {
+        config.crossPrice = 0.999e36;
+        config.adapter = base == Mainnet.USDE ? address(usdeAdapter) : address(susdeAdapter);
     }
 
     function _settle(AbstractEthenaUSDCAssetAdapter adapter, uint256 shares, uint256 usdeAmount) internal {
@@ -126,7 +132,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
             arm.claimBaseAssetRedeem(Mainnet.USDE, command);
         vm.stopPrank();
         assertEq(sharesClaimed, 1_000e18);
-        assertEq(assetsExpected, 999e6);
+        assertEq(assetsExpected, 1_000e6);
         assertEq(assetsReceived, 0);
         assertEq(IERC20(Mainnet.USDE).balanceOf(address(arm)), 1_000e18);
         assertEq(adapter.nextPendingIndex(), 1);
@@ -169,7 +175,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
             assertEq(sellPrice, 1e36);
             assertEq(buyRemaining, 0);
             assertEq(sellRemaining, 0);
-            assertEq(crossPrice, 1e36);
+            assertEq(crossPrice, 0.999e36);
             assertEq(pending, 0);
             assertEq(pegged, expectedPegged);
             assertEq(registeredAdapter, adapter);
@@ -179,9 +185,6 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(ethenaAdapter.owner(), arm.owner());
         assertEq(ethenaAdapter.operator(), Mainnet.ARM_TALOS_RELAYER);
         assertEq(ethenaAdapter.asset(), Mainnet.USDC);
-        assertEq(ethenaAdapter.maxRedeemFeeBps(), 10);
-        assertEq(ethenaAdapter.expectedRedeemFeeBps(), 0);
-        assertEq(ethenaAdapter.expectedRedeemGasUSDC(), 1e6);
         assertEq(IERC20(base).allowance(address(arm), adapter), type(uint256).max);
     }
 
@@ -315,8 +318,8 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         SUSDeAssetAdapter adapter = SUSDeAssetAdapter(resolver.resolve("USDC_ARM_SUSDE_ADAPTER"));
         vm.prank(IEthenaAdmin(Mainnet.SUSDE).owner());
         IEthenaAdmin(Mainnet.SUSDE).setCooldownDuration(1 days);
-        vm.prank(adapter.operator());
-        adapter.setExpectedRedeemCosts(0, 0);
+        vm.prank(arm.owner());
+        arm.setCrossPrice(Mainnet.USDE, 1e36);
         deal(Mainnet.SUSDE, address(arm), 100e18);
 
         vm.prank(arm.operator());
@@ -328,28 +331,31 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         IERC20 usde = IERC20(Mainnet.USDE);
         uint256 beforeUSDe = usde.balanceOf(address(arm));
         vm.warp(block.timestamp + 1 days);
-        uint256 command = adapter.encodeUnwindClaim(0, bytes32(0));
-        vm.prank(arm.operator());
-        (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived) =
-            arm.claimBaseAssetRedeem(Mainnet.SUSDE, command);
-
-        assertEq(sharesClaimed, shares);
-        assertEq(assetsExpected, expected);
-        assertEq(assetsReceived, 0);
+        uint256 beforeAssets = arm.totalAssets();
+        {
+            uint256 command = adapter.encodeUnwindClaim(0, bytes32(0));
+            vm.prank(arm.operator());
+            (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived) =
+                arm.claimBaseAssetRedeem(Mainnet.SUSDE, command);
+            assertEq(sharesClaimed, shares);
+            assertEq(assetsExpected, expected);
+            assertEq(assetsReceived, 0);
+        }
         assertEq(usde.balanceOf(address(arm)), beforeUSDe + amount);
         assertEq(usde.balanceOf(address(adapter)), 0);
+        assertEq(arm.totalAssets(), beforeAssets + expected - expected * 999 / 1_000);
         assertEq(IERC20(Mainnet.SUSDE).balanceOf(address(arm)), 100e18 - shares);
     }
 
-    function test_USDe_FullARMFlow_RealizesRFQFee() public {
+    function test_USDe_FullARMFlow_RespectsCrossPrice() public {
         _testFullARMFlow(0);
     }
 
-    function test_SUSDe_ZeroDay_FullARMFlow_RealizesRFQFee() public {
+    function test_SUSDe_ZeroDay_FullARMFlow_RespectsCrossPrice() public {
         _testFullARMFlow(1);
     }
 
-    function test_SUSDe_NativeCooldown_FullARMFlow_RealizesRFQFee() public {
+    function test_SUSDe_NativeCooldown_FullARMFlow_RespectsCrossPrice() public {
         _testFullARMFlow(2);
     }
 
@@ -364,7 +370,10 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(flow.arm.totalAssets(), beforeAssets);
         assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.arm)), beforeCash);
         _claimAndCheck(flow, _requestedShares(flow, 0), order.usde_amount / 1e12, order.collateral_amount);
-        assertEq(flow.arm.totalAssets(), beforeAssets - (order.usde_amount / 1e12 - order.collateral_amount));
+        assertEq(
+            flow.arm.totalAssets(),
+            beforeAssets + order.collateral_amount - (uint256(order.usde_amount) / 1e12) * 999 / 1_000
+        );
         assertEq(_pending(flow), 0);
         assertEq(flow.adapter.nextPendingIndex(), 1);
         _assertRequestCleared(flow.adapter, 0);
@@ -433,7 +442,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         _assertRequestCleared(flow.adapter, 2);
         assertFalse(flow.adapter.approvedOrders(minting.hashOrder(second)));
         assertFalse(flow.adapter.approvedOrders(minting.hashOrder(third)));
-        assertEq(flow.arm.totalAssets(), beforeAssets - (pending - uint256(first.collateral_amount) - heldUSDC));
+        assertEq(flow.arm.totalAssets(), beforeAssets + first.collateral_amount + heldUSDC - pending * 999 / 1_000);
     }
 
     function test_USDe_CancellationExpiryAndReplay() public {
@@ -503,40 +512,61 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         flow.arm.claimBaseAssetRedeem(flow.base, 100e18);
     }
 
-    function test_USDe_ExpectedFeeAndGas() public {
-        _testExpectedFeeAndGas(0);
+    function test_USDe_CrossPriceIncreaseInvalidatesAuthorizedQuote() public {
+        _testCrossPriceIncrease(0);
     }
 
-    function test_SUSDe_ZeroDay_ExpectedFeeAndGas() public {
-        _testExpectedFeeAndGas(1);
+    function test_SUSDe_ZeroDay_CrossPriceIncreaseInvalidatesAuthorizedQuote() public {
+        _testCrossPriceIncrease(1);
     }
 
-    function test_SUSDe_NativeCooldown_ExpectedFeeAndGas() public {
-        _testExpectedFeeAndGas(2);
+    function test_SUSDe_NativeCooldown_CrossPriceIncreaseInvalidatesAuthorizedQuote() public {
+        _testCrossPriceIncrease(2);
     }
 
-    function _testExpectedFeeAndGas(uint256 mode) internal {
-        ARMFlow memory flow = _prepareARMFlow(mode, 1, true);
-        (, uint256 expected, uint256 underlying,,,,) = flow.adapter.requests(0);
-        assertEq(expected, (underlying / 1e12) * 9_997 / 10_000 - 0.02e6);
-        assertEq(_pending(flow), expected);
-        // Updating estimates after the cooldown does not change the queued value.
-        vm.prank(flow.adapter.operator());
-        flow.adapter.setExpectedRedeemCosts(0, 0);
+    function _testCrossPriceIncrease(uint256 mode) internal {
+        ARMFlow memory flow = _prepareARMFlow(mode, 1);
+        IEthenaMinting.Order memory order = _authorize(flow, 0, 1);
+        uint256 gross = order.usde_amount / 1e12;
+        bytes32 hash = minting.hashOrder(order);
+        vm.prank(flow.arm.owner());
+        flow.arm.setCrossPrice(flow.base, 1e36);
+        assertEq(flow.adapter.minimumRedeemUSDC(0), gross);
+        assertEq(_pending(flow), gross);
+        assertEq(flow.adapter.isValidSignature(hash, ""), bytes4(0xffffffff));
+        vm.expectRevert(bytes4(keccak256("InvalidEIP1271Signature()")));
+        _execute(order);
+
+        vm.startPrank(flow.adapter.operator());
+        flow.adapter.cancelOrder(0, hash);
+        order.order_id = "RFQ-requoted-at-par";
+        order.nonce = 2;
+        order.collateral_amount = uint128(gross);
+        flow.adapter.authorizeOrder(0, order);
+        vm.stopPrank();
+        _execute(order);
         uint256 beforeAssets = flow.arm.totalAssets();
+        _claimAndCheck(flow, _requestedShares(flow, 0), gross, gross);
+        assertEq(flow.arm.totalAssets(), beforeAssets);
+        assertEq(_pending(flow), 0);
+    }
+
+    function test_USDe_ClaimRemainsAvailableAfterCrossPriceIncreases() public {
+        ARMFlow memory flow = _prepareARMFlow(0, 1);
         IEthenaMinting.Order memory order = _authorize(flow, 0, 1);
         _execute(order);
-        _claimAndCheck(flow, _requestedShares(flow, 0), expected, order.collateral_amount);
-        assertEq(flow.arm.totalAssets(), beforeAssets + order.collateral_amount - expected);
+
+        vm.prank(flow.arm.owner());
+        flow.arm.setCrossPrice(flow.base, 1e36);
+        uint256 beforeAssets = flow.arm.totalAssets();
+        uint256 gross = order.usde_amount / 1e12;
+        _claimAndCheck(flow, _requestedShares(flow, 0), gross, order.collateral_amount);
+        assertEq(flow.arm.totalAssets(), beforeAssets + order.collateral_amount - gross);
         assertEq(_pending(flow), 0);
     }
 
     /// @dev Mode 0 uses USDe; modes 1 and 2 use zero-day and one-day native sUSDe withdrawals.
     function _prepareARMFlow(uint256 mode, uint256 count) internal returns (ARMFlow memory flow) {
-        return _prepareARMFlow(mode, count, false);
-    }
-
-    function _prepareARMFlow(uint256 mode, uint256 count, bool netEstimate) internal returns (ARMFlow memory flow) {
         (MultiAssetARM arm, Resolver resolver,) = _deployARMAdapters();
         flow.arm = arm;
         flow.base = mode == 0 ? Mainnet.USDE : Mainnet.SUSDE;
@@ -549,21 +579,16 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
             vm.prank(IEthenaAdmin(Mainnet.SUSDE).owner());
             IEthenaAdmin(Mainnet.SUSDE).setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
         }
-        vm.prank(flow.adapter.operator());
-        flow.adapter.setExpectedRedeemCosts(netEstimate ? 3 : 0, netEstimate ? 0.02e6 : 0);
         deal(flow.base, address(arm), 100e18 * count);
         uint256 beforeAssets = arm.totalAssets();
         uint256 expectedPending;
-        uint256 estimatedLoss;
         for (uint256 i; i < count; ++i) {
             uint256 grossAssets = flow.adapter.convertToAssets(100e18);
-            uint256 expected = netEstimate ? grossAssets * 9_997 / 10_000 - 0.02e6 : grossAssets;
-            estimatedLoss += grossAssets - expected;
-            _requestAndCheckShares(flow, i, expected);
-            expectedPending += expected;
+            _requestAndCheckShares(flow, i, grossAssets);
+            expectedPending += grossAssets;
             assertEq(_pending(flow), expectedPending);
             // Splitting sUSDe valuation into several requests can round by one USDC atomic unit per request.
-            assertApproxEqAbs(arm.totalAssets(), beforeAssets - estimatedLoss, count);
+            assertApproxEqAbs(arm.totalAssets(), beforeAssets, count);
         }
         if (mode == 0) assertEq(IERC20(flow.base).balanceOf(address(arm)), 0);
         if (mode == 2) {

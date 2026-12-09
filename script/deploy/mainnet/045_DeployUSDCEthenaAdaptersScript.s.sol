@@ -13,12 +13,8 @@ import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s
 /// @dev The ARM owner's registration transactions are simulated in _fork(). Both swap limits start at zero.
 ///      Deployment does not migrate funds or disable the legacy Ethena ARM.
 contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_DeployUSDCEthenaAdaptersScript") {
-    /// @dev Maximum RFQ discount including gas: 10 = 0.1%. Owner can tune this before activation.
-    uint256 internal constant MAX_REDEEM_FEE_BPS = 10;
-    /// @dev Initial expected proportional fee: 0 = 0%. Tune to the adapter's applicable USDC fee schedule.
-    uint256 internal constant EXPECTED_REDEEM_FEE_BPS = 0;
-    /// @dev Initial fixed gas estimate: 1e6 = 1 USDC per request. This is an estimate, not a quoted fee.
-    uint256 internal constant EXPECTED_REDEEM_GAS_USDC = 1e6;
+    /// @dev 0.999 values a 1 million USDe redemption at 999,000 USDC, a discount of 10 bps.
+    uint256 internal constant INITIAL_CROSS_PRICE = 0.999e36;
 
     function _execute() internal override {
         address arm = resolver.resolve("USDC_ARM");
@@ -37,10 +33,7 @@ contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_Deploy
         proxy.initialize(
             implementation,
             owner,
-            abi.encodeCall(
-                AbstractEthenaUSDCAssetAdapter.initialize,
-                (Mainnet.ARM_TALOS_RELAYER, MAX_REDEEM_FEE_BPS, EXPECTED_REDEEM_FEE_BPS, EXPECTED_REDEEM_GAS_USDC)
-            )
+            abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (Mainnet.ARM_TALOS_RELAYER))
         );
     }
 
@@ -58,6 +51,6 @@ contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_Deploy
             return;
         }
         vm.prank(arm.owner());
-        arm.addBaseAsset(base, adapter, 0.998e36, 1e36, 0, 0, 1e36, pegged);
+        arm.addBaseAsset(base, adapter, 0.998e36, 1e36, 0, 0, INITIAL_CROSS_PRICE, pegged);
     }
 }

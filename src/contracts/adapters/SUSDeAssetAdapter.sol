@@ -19,7 +19,7 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     address private unstakerImplementation;
 
     constructor(address _arm, address _usde, address _usdc, address _minting, address _susde)
-        AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting)
+        AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting, _susde)
     {
         susde = IStakedUSDe(_susde);
         require(susde.asset() == _usde, "Adapter: invalid sUSDe");

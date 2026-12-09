@@ -16,11 +16,12 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     using SafeERC20 for IERC20;
 
     uint256 internal constant USDE_SCALE = 1e12;
-    uint256 internal constant MAX_EXPECTED_REDEEM_GAS_USDC = 10e6;
+    uint256 private constant PRICE_SCALE = 1e36;
     uint256 private constant UNWIND_CLAIM_FLAG = 1 << 255;
     /// @notice Maximum underlying per redemption request. 10_000_000e18 = 10 million USDe.
     uint256 public constant MAX_USDE_PER_REQUEST = 10_000_000e18;
     address public immutable arm;
+    address private immutable baseAsset;
     IERC20 public immutable usde;
     IERC20 public immutable usdc;
     IEthenaMinting public immutable minting;
@@ -40,24 +41,22 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     uint256 public nextPendingIndex;
     mapping(bytes32 => bool) public approvedOrders;
     mapping(uint128 => bool) public reservedNonces;
-    /// @notice Maximum RFQ discount from USDe dollar parity. 10 = 0.1%, 100 = 1%.
-    uint256 public maxRedeemFeeBps;
-    /// @notice Expected proportional redemption fee. 10 = 0.1%, 100 = 1%.
-    uint256 public expectedRedeemFeeBps;
-    /// @notice Expected fixed gas deduction per request in USDC units. 1e6 = 1 USDC, 700_000 = 0.70 USDC.
-    uint256 public expectedRedeemGasUSDC;
+    // Reserve the three retired fee and gas slots to preserve derived adapter storage.
+    uint256[3] private _deprecatedRedeemCosts;
+    mapping(bytes32 => uint256) private orderRequestIdsPlusOne;
 
     /// @dev Consume slots from this gap when adding shared storage to preserve derived adapter layouts.
-    uint256[42] private _gap;
+    uint256[41] private _gap;
 
     modifier onlyARM() {
         require(msg.sender == arm, "Adapter: only ARM");
         _;
     }
 
-    constructor(address _arm, address _usde, address _usdc, address _minting) {
+    constructor(address _arm, address _usde, address _usdc, address _minting, address _baseAsset) {
         require(_arm != address(0) && _minting != address(0), "Adapter: invalid address");
         arm = _arm;
+        baseAsset = _baseAsset;
         usde = IERC20(_usde);
         usdc = IERC20(_usdc);
         minting = IEthenaMinting(_minting);
@@ -80,56 +79,15 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         string orderId
     );
     event OrderCancelled(uint256 indexed requestId, bytes32 indexed orderHash);
-    event MaxRedeemFeeUpdated(uint256 feeBps);
-    event ExpectedRedeemCostsUpdated(uint256 feeBps, uint256 gasUSDC);
 
     /// @param _operator Operator that approves RFQs and claims sUSDe cooldowns.
-    /// @param _maxRedeemFeeBps Maximum RFQ discount, e.g. 10 = 0.1%, 100 = 1%.
-    /// @param _expectedRedeemFeeBps Expected proportional fee, e.g. 5 = 0.05%.
-    /// @param _expectedRedeemGasUSDC Expected fixed gas deduction, e.g. 1e6 = 1 USDC, capped at 10e6 = 10 USDC.
-    function initialize(
-        address _operator,
-        uint256 _maxRedeemFeeBps,
-        uint256 _expectedRedeemFeeBps,
-        uint256 _expectedRedeemGasUSDC
-    ) external initializer {
+    function initialize(address _operator) external initializer {
         _initOwnableOperable(_operator);
-        _setMaxRedeemFee(_maxRedeemFeeBps);
-        _setExpectedRedeemCosts(_expectedRedeemFeeBps, _expectedRedeemGasUSDC);
         usde.forceApprove(address(minting), type(uint256).max);
         _initializeAdapter();
     }
 
     function _initializeAdapter() internal virtual {}
-
-    /// @param feeBps Maximum RFQ discount, e.g. 10 = 0.1%, 100 = 1%.
-    function setMaxRedeemFee(uint256 feeBps) external onlyOwner {
-        _setMaxRedeemFee(feeBps);
-    }
-
-    function _setMaxRedeemFee(uint256 feeBps) internal {
-        require(feeBps <= 100, "Adapter: fee too high");
-        require(feeBps >= expectedRedeemFeeBps, "Adapter: fee below expected");
-        require(expectedRedeemGasUSDC == 0 || feeBps > expectedRedeemFeeBps, "Adapter: no fee headroom for gas");
-        maxRedeemFeeBps = feeBps;
-        emit MaxRedeemFeeUpdated(feeBps);
-    }
-
-    /// @notice Set estimates used only to value new requests; existing requests retain their original estimates.
-    /// @param feeBps Expected proportional fee, e.g. 5 = 0.05%, bounded by maxRedeemFeeBps.
-    /// @param gasUSDC Expected fixed deduction per request, e.g. 700_000 = 0.70 USDC, capped at 10e6 = 10 USDC.
-    function setExpectedRedeemCosts(uint256 feeBps, uint256 gasUSDC) external onlyOperatorOrOwner {
-        _setExpectedRedeemCosts(feeBps, gasUSDC);
-    }
-
-    function _setExpectedRedeemCosts(uint256 feeBps, uint256 gasUSDC) internal {
-        require(feeBps <= maxRedeemFeeBps, "Adapter: expected fee too high");
-        require(gasUSDC <= MAX_EXPECTED_REDEEM_GAS_USDC, "Adapter: expected gas too high");
-        require(gasUSDC == 0 || feeBps < maxRedeemFeeBps, "Adapter: no fee headroom for gas");
-        expectedRedeemFeeBps = feeBps;
-        expectedRedeemGasUSDC = gasUSDC;
-        emit ExpectedRedeemCostsUpdated(feeBps, gasUSDC);
-    }
 
     function asset() external view returns (address) {
         return address(usdc);
@@ -138,8 +96,8 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     /// @notice Authorize one whole request's RFQ, with this adapter as both benefactor and beneficiary.
     /// @dev Submit the same order to Ethena's API with signature_type=EIP1271 and signature=0x.
     ///      The on-chain Signature struct uses signature_type=1 and empty signature_bytes.
-    ///      Orders cannot share nonces, including Ethena's uint64 nonce aliases. Differences from the
-    ///      request's estimated net proceeds are realized on ARM claim.
+    ///      Orders cannot share nonces, including Ethena's uint64 nonce aliases.
+    ///      Net USDC proceeds must meet the ARM's live valuation of the pending USDe.
     function authorizeOrder(uint256 requestId, IEthenaMinting.Order calldata order) external onlyOperatorOrOwner {
         Request storage request = requests[requestId];
         require(request.shares > 0 && request.unstaker == address(0), "Adapter: request not ready");
@@ -154,8 +112,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
             order.nonce > 0 && order.nonce <= type(uint64).max && !reservedNonces[order.nonce], "Adapter: invalid nonce"
         );
         minting.verifyNonce(address(this), order.nonce);
-        uint256 minimum = _netUSDC(request.usdeAmount, maxRedeemFeeBps);
-        require(order.collateral_amount > 0 && order.collateral_amount >= minimum, "Adapter: excessive fee");
+        require(order.collateral_amount >= _minimumRedeemUSDC(request.usdeAmount), "Adapter: below cross price");
 
         bytes32 orderHash = minting.hashOrder(order);
         request.orderHash = orderHash;
@@ -163,6 +120,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         request.usdcAmount = order.collateral_amount;
         reservedNonces[order.nonce] = true;
         approvedOrders[orderHash] = true;
+        orderRequestIdsPlusOne[orderHash] = requestId + 1;
         emit OrderAuthorized(requestId, orderHash, order.nonce, order.collateral_amount, order.expiry, order.order_id);
     }
 
@@ -185,11 +143,17 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         bytes32 orderHash = request.orderHash;
         minting.verifyNonce(address(this), request.nonce);
         delete approvedOrders[orderHash];
+        delete orderRequestIdsPlusOne[orderHash];
         emit OrderCancelled(requestId, orderHash);
     }
 
     function isValidSignature(bytes32 hash, bytes calldata) external view returns (bytes4) {
-        return approvedOrders[hash] ? IERC1271.isValidSignature.selector : bytes4(0xffffffff);
+        uint256 idPlusOne = orderRequestIdsPlusOne[hash];
+        if (idPlusOne == 0) return bytes4(0xffffffff);
+        Request storage request = requests[idPlusOne - 1];
+        return request.usdcAmount >= _minimumRedeemUSDC(request.usdeAmount)
+            ? IERC1271.isValidSignature.selector
+            : bytes4(0xffffffff);
     }
 
     /// @notice True only when Ethena has consumed this non-zero nonce. Unexpected failures propagate.
@@ -226,6 +190,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
             assetsExpected += request.assetsExpected;
             assetsReceived += request.usdcAmount;
             delete approvedOrders[request.orderHash];
+            delete orderRequestIdsPlusOne[request.orderHash];
             delete requests[cursor++];
         }
         require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");
@@ -274,8 +239,18 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         require(request.unstaker == address(0), "Adapter: request not ready");
     }
 
-    function _netUSDC(uint256 usdeAmount, uint256 feeBps) internal pure returns (uint256) {
-        return usdeAmount * (10_000 - feeBps) / (10_000 * USDE_SCALE);
+    /// @notice Current minimum net payout in USDC units. At 0.999, 1 million USDe requires 999,000 USDC.
+    function minimumRedeemUSDC(uint256 requestId) external view returns (uint256) {
+        Request storage request = requests[requestId];
+        require(request.shares > 0, "Adapter: no request");
+        return _minimumRedeemUSDC(request.usdeAmount);
+    }
+
+    function _minimumRedeemUSDC(uint256 usdeAmount) internal view returns (uint256) {
+        (,,,, uint128 crossPrice,,,, address adapter) = IARMBaseAssets(arm).baseAssetConfigs(baseAsset);
+        require(adapter == address(this) && crossPrice > 0, "Adapter: base not registered");
+        // The ARM marks aggregate gross pending USDC. Round up so removing one request cannot reduce NAV by dust.
+        return Math.mulDiv(usdeAmount / USDE_SCALE, crossPrice, PRICE_SCALE, Math.Rounding.Ceil);
     }
 
     /// @dev Ethena truncates RFQ amounts to nine significant digits, e.g. 1,000.123459 to 1,000.12345 USDe.
@@ -292,10 +267,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         returns (uint256 sharesRequested, uint256 assetsExpected)
     {
         require(usdeAmount >= USDE_SCALE, "Adapter: amount too small");
-        uint256 afterFee = _netUSDC(usdeAmount, expectedRedeemFeeBps);
-        require(afterFee > expectedRedeemGasUSDC, "Adapter: costs exceed assets");
-        assetsExpected = afterFee - expectedRedeemGasUSDC;
-        require(assetsExpected >= _netUSDC(usdeAmount, maxRedeemFeeBps), "Adapter: expected costs exceed fee cap");
+        assetsExpected = usdeAmount / USDE_SCALE;
         uint256 requestId = totalRequests++;
         requests[requestId] = Request(shares, assetsExpected, usdeAmount, unstaker, bytes32(0), 0, 0);
         emit RedeemRequested(requestId, shares, assetsExpected);
