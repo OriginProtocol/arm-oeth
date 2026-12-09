@@ -131,13 +131,11 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 ## USDC ARM — mainnet
 
-When `autoRequestUSDCWithdraw` selects USDE or SUSDE, it reads the adapter's
-Ethena USDC fee schedule and estimates Ethena's relayer gas cost from a
-200,000-gas budget, the current Ethereum gas price, and the ETH/USDC exchange
-rate. The estimate is refreshed before queuing when the fee changes or the
-gas estimate moves by at least `--tolerance` USDC (default `0.5`). Requests
-whose fresh cost estimate exceeds the adapter's limits are skipped.
-`--tolerance` applies only to Ethena requests.
+Ethena requests queue gross USDe value. Settlement uses the selected base's
+live ARM cross price as the minimum net USDC payout, including fee and gas
+deductions. Quotes below that floor remain queued for retry or unwind. If a
+price increase invalidates an authorized order, settlement cancels the order
+once it confirms the order has not executed, then requotes.
 
 | Action                     | Cron          | Description                                                                         |
 | -------------------------- | ------------- | ----------------------------------------------------------------------------------- |
@@ -157,8 +155,8 @@ opt in to Ethena or `--bases all` to discover all supported registered bases.
 If discovery finds unsupported bases, the action processes supported bases
 first, then fails with the list of bases it skipped.
 The Ethena adapters cap each withdrawal request at 10 million underlying USDe.
-Automatic requests skip amounts the adapter rejects as too small or above the
-redemption cost cap, including when Hardhat returns raw revert data.
+Automatic requests skip amounts the adapter rejects as too small, including
+when Hardhat returns raw revert data.
 The claim action's `--max-requests` defaults to 20 whole FIFO requests per
 Ethena adapter. Run settlement between request and claim. See the
 [Ethena rollout and scheduling instructions](ETHENA_USDC_ADAPTERS.md#talos-withdrawal-actions).

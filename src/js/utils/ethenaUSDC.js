@@ -1,20 +1,6 @@
 const axios = require("axios");
 const { randomInt } = require("crypto");
-const {
-  Contract,
-  Interface,
-  ZeroHash,
-  getAddress,
-  formatUnits,
-} = require("ethers");
-
-const ETHENA_REDEEM_GAS_UNITS = 200000n; // Observed Ethena relayer redemption is about 193,000 gas.
-const PRICE_FEED_ABI = [
-  "function decimals() view returns (uint8)",
-  "function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)",
-];
-const ETH_USD_FEED = "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419";
-const USDC_USD_FEED = "0x8fFfFfd4AfB6115b954Bd326cbe7B4BA576818f6";
+const { Interface, ZeroHash, getAddress, formatUnits } = require("ethers");
 
 const ORDER =
   "(string order_id,uint8 order_type,uint120 expiry,uint128 nonce,address benefactor,address beneficiary,address collateral_asset,uint128 collateral_amount,uint128 usde_amount)";
@@ -29,10 +15,7 @@ const ADAPTER_ABI = [
   "function reservedNonces(uint128) view returns (bool)",
   "function convertToAssets(uint256 shares) view returns (uint256)",
   "function MAX_USDE_PER_REQUEST() view returns (uint256)",
-  "function maxRedeemFeeBps() view returns (uint256)",
-  "function expectedRedeemFeeBps() view returns (uint256)",
-  "function expectedRedeemGasUSDC() view returns (uint256)",
-  "function setExpectedRedeemCosts(uint256 feeBps,uint256 gasUSDC)",
+  "function minimumRedeemUSDC(uint256 requestId) view returns (uint256)",
   "function orderExecuted(uint256) view returns (bool)",
   "function claimUnstake(uint256)",
   "function cancelOrder(uint256 requestId,bytes32 expectedOrderHash)",
@@ -68,40 +51,6 @@ const atomicAmount = (value, name) => {
   return amount;
 };
 
-async function readPrice(provider, address, block, maxAge, name) {
-  const feed = new Contract(address, PRICE_FEED_ABI, provider);
-  const overrides = { blockTag: block.number };
-  const [decimals, [, price, , updatedAt]] = await Promise.all([
-    feed.decimals(overrides),
-    feed.latestRoundData(overrides),
-  ]);
-  const age = BigInt(block.timestamp) - updatedAt;
-  if (price <= 0n || updatedAt === 0n || age < 0n || age > maxAge)
-    throw new Error("Invalid or stale " + name + " price");
-  return { price, decimals };
-}
-
-async function estimateRedeemGasUSDC(provider) {
-  const [block, { gasPrice }] = await Promise.all([
-    provider.getBlock("latest"),
-    provider.getFeeData(),
-  ]);
-  if (!block || gasPrice == null || gasPrice <= 0n)
-    throw new Error("Ethereum gas price unavailable");
-
-  const [eth, usdc] = await Promise.all([
-    readPrice(provider, ETH_USD_FEED, block, 7200n, "ETH/USD"),
-    readPrice(provider, USDC_USD_FEED, block, 90000n, "USDC/USD"),
-  ]);
-  const numerator =
-    ETHENA_REDEEM_GAS_UNITS *
-    gasPrice *
-    eth.price *
-    10n ** (6n + usdc.decimals);
-  const denominator = usdc.price * 10n ** (18n + eth.decimals);
-  return (numerator + denominator - 1n) / denominator;
-}
-
 // https://docs.ethena.fi/api-documentation/overview
 const createEthenaClient = (
   baseURL = process.env.ETHENA_API_URL || "https://public.api.ethena.fi",
@@ -126,15 +75,6 @@ const createEthenaClient = (
     return response.data;
   };
   return {
-    redeemFeeBps: async (benefactor) => {
-      const { fees } = checked(
-        await http.get("/fees", { params: { benefactor } }),
-      );
-      const fee = fees?.find(({ token }) => token === "USDC")?.fee_bps;
-      if (!Number.isSafeInteger(fee) || fee < 0)
-        throw new Error("Ethena USDC redemption fee unavailable");
-      return BigInt(fee);
-    },
     quote: async (benefactor, amount) =>
       checked(
         await http.get("/rfq", {
@@ -189,6 +129,7 @@ const buildOrder = async ({
   adapter,
   minting,
   quote,
+  id,
   amount,
   timestamp,
   ttl = 120,
@@ -208,11 +149,7 @@ const buildOrder = async ({
     throw new Error("Ethena RFQ does not match the adapter request");
   }
   const received = atomicAmount(quote.collateral_amount, "collateral_amount");
-  const minimum =
-    (amount * (10000n - (await adapter.maxRedeemFeeBps()))) /
-    (10000n * 10n ** 12n);
-  if (received < minimum)
-    throw new Error("Ethena RFQ exceeds adapter fee limit");
+  if (received < (await adapter.minimumRedeemUSDC(id))) return;
   let nonce;
   for (let i = 0; i < 10; i++) {
     const candidate = BigInt(Date.now()) * 1000n + BigInt(randomInt(1000));
@@ -309,7 +246,6 @@ module.exports = {
   MINTING_ABI,
   positiveInteger,
   createEthenaClient,
-  estimateRedeemGasUSDC,
   buildOrder,
   recoverOrder,
 };

@@ -32,6 +32,21 @@ interface ILiquidityProviderARM is IERC20 {
 
 interface IARMBaseAssets {
     function getBaseAssets() external view returns (address[] memory);
+
+    function baseAssetConfigs(address asset)
+        external
+        view
+        returns (
+            uint128 buyPrice,
+            uint128 sellPrice,
+            uint128 buyLiquidityRemaining,
+            uint128 sellLiquidityRemaining,
+            uint128 crossPrice,
+            uint128 pendingRedeemAssets,
+            bool peggedToLiquidityAsset,
+            uint8 baseAssetDecimals,
+            address adapter
+        );
 }
 
 interface ICapManager {

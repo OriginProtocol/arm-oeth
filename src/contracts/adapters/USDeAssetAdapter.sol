@@ -10,7 +10,7 @@ contract USDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     using SafeERC20 for IERC20;
 
     constructor(address _arm, address _usde, address _usdc, address _minting)
-        AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting)
+        AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting, _usde)
     {}
 
     /// @notice Dollar parity, scaled from USDe to USDC. 1e18 USDe = 1e6 USDC before fees.

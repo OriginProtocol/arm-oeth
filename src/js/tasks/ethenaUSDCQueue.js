@@ -16,13 +16,10 @@ const {
   MINTING_ABI,
   positiveInteger,
   createEthenaClient,
-  estimateRedeemGasUSDC,
   buildOrder,
   recoverOrder,
 } = require("../utils/ethenaUSDC");
 const log = require("../utils/logger")("task:ethenaUSDCQueue");
-const DEFAULT_ETHENA_GAS_TOLERANCE = "0.5";
-const MAX_EXPECTED_REDEEM_GAS_USDC = 10000000n;
 
 const context = async (options) => {
   const { signer, arm } = options;
@@ -56,61 +53,11 @@ const context = async (options) => {
     ),
     provider: signer.provider,
     api: createEthenaClient(),
-    estimateGasUSDC: () => estimateRedeemGasUSDC(signer.provider),
     confirm: logTxDetails,
     log,
     logError: options.logError ?? console.error,
   };
 };
-
-async function refreshRedeemCosts(ctx, amount, tolerance) {
-  const gasTolerance = parseUnits(tolerance.toString(), 6);
-  if (gasTolerance < 0n)
-    throw new Error("Ethena gas tolerance must be nonnegative");
-
-  const [expectedFee, expectedGas, maxFee, maxUSDe, grossAssets, fee, gas] =
-    await Promise.all([
-      ctx.adapter.expectedRedeemFeeBps(),
-      ctx.adapter.expectedRedeemGasUSDC(),
-      ctx.adapter.maxRedeemFeeBps(),
-      ctx.adapter.MAX_USDE_PER_REQUEST(),
-      ctx.adapter.convertToAssets(amount),
-      ctx.adapter.getAddress().then((address) => ctx.api.redeemFeeBps(address)),
-      ctx.estimateGasUSDC(),
-    ]);
-
-  // Mirror the request cap and RFQ precision at USDC atomic-unit precision.
-  const maxAssets = maxUSDe / 10n ** 12n;
-  const cappedAssets = grossAssets < maxAssets ? grossAssets : maxAssets;
-  const rfqUnit =
-    10n ** BigInt(Math.max(0, cappedAssets.toString().length - 9));
-  const rfqAssets = (cappedAssets / rfqUnit) * rfqUnit;
-  const afterFee = (rfqAssets * (10000n - fee)) / 10000n;
-  const minAssets = (rfqAssets * (10000n - maxFee)) / 10000n;
-  if (
-    fee > maxFee ||
-    gas > MAX_EXPECTED_REDEEM_GAS_USDC ||
-    (gas > 0n && fee === maxFee) ||
-    afterFee <= gas ||
-    afterFee - gas < minAssets
-  ) {
-    ctx.log(
-      "Skipping " +
-        ctx.baseSymbol +
-        " redemption: fresh Ethena cost estimate exceeds adapter limits",
-    );
-    return false;
-  }
-
-  const gasDelta = gas > expectedGas ? gas - expectedGas : expectedGas - gas;
-  if (fee !== expectedFee || (gasDelta > 0n && gasDelta >= gasTolerance)) {
-    await ctx.confirm(
-      await ctx.adapter.setExpectedRedeemCosts(fee, gas),
-      "setExpectedRedeemCosts",
-    );
-  }
-  return true;
-}
 
 const requestForContext = async (
   ctx,
@@ -126,11 +73,6 @@ const requestForContext = async (
           liquidityDecimals: 6,
         });
   if (!amount) return;
-  if (
-    options.tolerance !== undefined &&
-    !(await refreshRedeemCosts(ctx, amount, options.tolerance))
-  )
-    return;
   const requestRedeem = ctx.arm.requestBaseAssetRedeem;
   let sharesRequested;
   try {
@@ -138,14 +80,7 @@ const requestForContext = async (
   } catch (error) {
     if (options.amount !== undefined) throw error;
     const reason = getRevertReason(error);
-    if (
-      ![
-        "Adapter: amount too small",
-        "Adapter: costs exceed assets",
-        "Adapter: expected costs exceed fee cap",
-      ].includes(reason)
-    )
-      throw error;
+    if (reason !== "Adapter: amount too small") throw error;
     ctx.log(
       `Skipping ${formatUnits(amount, 18)} ${ctx.baseSymbol} redemption: ${reason}`,
     );
@@ -185,14 +120,19 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
     order = await recoverOrder({ ...ctx, id, request });
     block = await ctx.provider.getBlock("latest");
     const expired = BigInt(block.timestamp) > BigInt(order.expiry);
-    const status = expired ? undefined : await ctx.api.status(order.order_id);
-    if (!expired && ["pending", "executed"].includes(status)) {
+    const belowFloor =
+      !expired &&
+      BigInt(order.collateral_amount) <
+        (await ctx.adapter.minimumRedeemUSDC(id));
+    const status =
+      expired || belowFloor ? undefined : await ctx.api.status(order.order_id);
+    if (["pending", "executed"].includes(status)) {
       ctx.log(
         `Ethena request ${id}: API ${status}; awaiting on-chain settlement`,
       );
       return;
     }
-    if (expired || ["rejected", "reverted"].includes(status)) {
+    if (expired || belowFloor || ["rejected", "reverted"].includes(status)) {
       // Recheck execution immediately before revocation. A concurrent execution makes cancel revert safely.
       if (await ctx.adapter.orderExecuted(id)) return;
       if ((await ctx.adapter.requests(id)).orderHash !== request.orderHash)
@@ -214,10 +154,17 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
     order = await buildOrder({
       ...ctx,
       quote,
+      id,
       amount: request.usdeAmount,
       timestamp: block.timestamp,
       ttl: ctx.orderTtl,
     });
+    if (!order) {
+      ctx.log(
+        `Ethena request ${id}: quote below the ARM cross-price floor; awaiting a better quote`,
+      );
+      return;
+    }
     await ctx.adapter.authorizeOrder.staticCall(id, order);
     await ctx.confirm(
       await ctx.adapter.authorizeOrder(id, order),
@@ -236,6 +183,14 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
     throw new Error(
       `Ethena request ${id} expired before API submission; retry settlement`,
     );
+  if (
+    BigInt(order.collateral_amount) < (await ctx.adapter.minimumRedeemUSDC(id))
+  ) {
+    ctx.log(
+      `Ethena request ${id}: cross-price floor increased before submission; retry settlement`,
+    );
+    return;
+  }
   const response = await ctx.api.submit(order);
   ctx.log(`Ethena request ${id} submitted: ${JSON.stringify(response)}`);
 };
@@ -311,7 +266,6 @@ const claimEthenaUSDCWithdrawals = async (options) =>
   claimReadyRequests(await context(options), options);
 
 module.exports = {
-  DEFAULT_ETHENA_GAS_TOLERANCE,
   requestEthenaUSDCWithdrawals,
   settleEthenaUSDCWithdrawals,
   claimEthenaUSDCWithdrawals,

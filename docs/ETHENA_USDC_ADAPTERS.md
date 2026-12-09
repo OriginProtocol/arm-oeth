@@ -26,9 +26,9 @@ USDC has 6. Register USDe with `peggedToLiquidityAsset=true` and sUSDe with
 4. After the authorization transaction confirms, POST that exact order to Ethena's
    `/order?signature=0x&signature_type=EIP1271` endpoint. The on-chain signature
    struct uses signature type `1` and empty signature bytes. The adapter's
-   EIP-1271 callback approves only the authorized order hash, computed by the
-   production minting contract. Ethena's privileged relayer burns the USDe and
-   transfers the quoted USDC atomically.
+   EIP-1271 callback validates the authorized order hash and rechecks the
+   live minimum payout. Ethena's privileged relayer burns the USDe and transfers
+   the quoted USDC atomically.
 5. When `orderExecuted(requestId)` is true, the ARM operator calls
    `claimBaseAssetRedeem(base, shares)`. Claims must match one or more **whole**
    requests at the front of that adapter's FIFO queue. The adapter transfers the
@@ -38,20 +38,13 @@ A zero-day sUSDe withdrawal removes the staking delay. USDC settlement still
 requires an RFQ and execution by Ethena's relayer. The ARM LP claim delay is
 independent of this protocol redemption flow.
 
-Each adapter stores `expectedRedeemFeeBps` and `expectedRedeemGasUSDC`. The
-owner or operator can update both atomically with
-`setExpectedRedeemCosts(feeBps, gasUSDC)`. For example, `5` means 5 bps (0.05%)
-and `700_000` means 0.70 USDC of fixed gas costs per request. The gas estimate
-is capped at 10 USDC per request. The proportional estimate can equal
-`maxRedeemFeeBps` only when the fixed gas estimate is zero. A positive gas
-estimate requires the proportional estimate to be below the maximum.
-
-The existing `requestRedeem(shares)` interface calculates and freezes net USDC:
-
-```solidity
-assetsExpected = usdeAmount * (10_000 - expectedRedeemFeeBps) / (10_000 * 1e12)
-    - expectedRedeemGasUSDC;
-```
+The adapter queues the rounded USDe amount in gross USDC units. The ARM then
+applies the live cross price for the registered base asset to that pending
+balance. Authorization and the signature check require the net RFQ payout to
+meet that same valuation, rounded up to the nearest USDC atomic unit. For
+example, at a cross price of `0.999`, a 1 million USDe request must return at
+least 999,000 USDC after all deductions. sUSDe uses its own cross price and
+the rounded USDe released from the sUSDe vault.
 
 Each request is capped at **10 million underlying USDe**. For sUSDe, the
 adapter converts the cap to shares at the current exchange rate. Excess
@@ -64,24 +57,16 @@ Ethena's live RFQ amounts. For example, 1,000.123459 USDe is queued as
 leaving the remainder in the ARM. An sUSDe request withdraws exactly the
 rounded USDe amount when there is no cooldown, or starts a native cooldown
 for that same amount. Both modes leave the unused sUSDe shares in the ARM.
-Gas is deducted once per request. Requests revert atomically if estimated
-proceeds are zero or below the minimum output accepted at authorization.
-Updating the estimates affects only new requests.
 
-The ARM's existing request interface records this net amount in its pending
-assets, recognizing estimated costs immediately. On claim, it removes the frozen
-estimate and receives actual USDC; any difference increases or reduces
-`totalAssets()`. Settlement alone does not update the estimate, so a changed RFQ
-can still leave NAV temporarily inaccurate until ARM claim.
-`maxRedeemFeeBps` bounds the total RFQ discount, including quoted gas costs:
-`10 = 0.1%`, `100 = 1%`. The owner can tune it up to 100. Output checks round down
-to USDC atomic units. Requests worth less than one atomic unit are rejected.
-With the deployment estimates, 1,000 USDe meets the limit: 1 USDC of gas
-is 10 bps. A later RFQ can still fall below the authorization minimum if actual
-costs exceed the estimates.
+On ARM claim, the pending value is removed and the ARM receives the quoted
+USDC. If the Safe raises a cross price after Ethena has executed the order,
+the claim remains available and any difference from the new pending valuation
+flows through NAV.
 
-If an RFQ expires or is rejected, call `cancelOrder(requestId, expectedOrderHash)` before authorizing
-its replacement with a fresh nonce and RFQ ID. Cancellation revokes the old
+If a quote is below the floor, wait for a better quote or unwind the FIFO
+head. If an authorization expires, is rejected, or falls below a raised
+floor, call `cancelOrder(requestId, expectedOrderHash)` before authorizing
+a replacement with a fresh nonce and RFQ ID. Cancellation revokes the old
 EIP-1271 hash. The supplied hash must match the request's current authorization
 at transaction execution, so a delayed cancellation cannot revoke a replacement
 order. An executed order cannot be cancelled, and unexpected failures
@@ -98,26 +83,28 @@ hash for the existing ARM claim entry point. The adapter reports the original
 pending valuation and zero USDC received, and the ARM clears that valuation in
 the same transaction. For sUSDe, a pending cooldown must be claimable and can be
 released during the unwind. USDe must be registered on the ARM for the returned
-balance to be valued. Executed orders remain claimable through normal settlement.
+balance to be valued. An sUSDe unwind can change NAV when USDe and sUSDe have
+different cross prices. Executed orders remain claimable through normal settlement.
 
 ## Deployment and activation
 
 `045_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies with unwind
 support bound to the existing USDC ARM. Their owner is
-the current USDC ARM owner, and their operator is Talos. It initializes a
-10 bps maximum RFQ discount, a 0 bps expected
-proportional fee and a fixed 1 USDC gas estimate per request. These are tunable
-estimates and limits, not a statement of Ethena's actual fees. Its `_fork()`
-path rehearses the owner's `addBaseAsset` transactions, with parity cross prices
-and both swap limits at zero. On mainnet the ARM owner submits the registration
-transactions before activation.
+the current USDC ARM owner, and their operator is Talos. The script's `_fork()`
+path rehearses the owner's registration transactions with an initial cross
+price of `0.999` and both swap limits at zero for each base. On mainnet the ARM
+owner submits the registration transactions before activation. The owner can
+change the cross prices independently within the ARM's existing bounds
+of `0.998` to `1.000`. Before raising a mark, pause requests and clear the
+affected queue so outstanding quotes stay executable. The ARM restricts
+lowering a cross price while the asset has exposure.
 
 Before opening swap limits:
 
 - Have Ethena whitelist **each new adapter proxy** as a benefactor. Whitelisting
   the old Ethena ARM or its adapter does not whitelist these new addresses.
 - Confirm the RFQ fees and minimum order sizes for these addresses, test the
-  EIP-1271 API flow, and set appropriate buy discounts and fee limits.
+  EIP-1271 API flow, and set appropriate buy discounts and cross prices.
 - Configure the USDC request, Ethena settlement and USDC claim actions described
   below. Their signer must be an operator or owner of the ARM and the adapters.
 
@@ -145,14 +132,14 @@ pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
 ```
 
 - **Request:** checks inventory and liquidity thresholds, then calls the existing
-  `requestBaseAssetRedeem(base, shares)`. The adapter calculates net expected USDC
-  from its configured fee and gas estimates. The task simulates the request
-  before sending and skips automatically sized requests rejected by those checks.
+  `requestBaseAssetRedeem(base, shares)`. The adapter queues gross USDC value.
+  The task simulates the request before sending and skips automatically sized
+  requests that are too small.
   `--min-amount` (default 100) and `--threshold-amount`
   (default 1000) are in base-token units; USDe/sUSDe amounts have 18 decimals and
   available USDC liquidity has 6. sUSDe selects its current cooldown mode on-chain.
 - **Settlement:** releases eligible sUSDe cooldowns, gets a USDC/USDe RFQ for each
-  whole request, validates its addresses, exact amount and fee bound, confirms
+  whole request, validates its addresses, exact amount and live payout floor, confirms
   `authorizeOrder`, then submits that exact order with EIP-1271 to Ethena's API.
   `--max-requests` defaults to 20 settlement attempts per adapter per run.
   Already-executed requests awaiting a claim do not count toward the limit.
@@ -166,9 +153,9 @@ Settlement runs reconstruct authorized orders from the adapter's event and
 queued request, including authorizations made through a Safe or batch call.
 They verify the reconstructed hash against the active authorization. For older
 events, direct authorizations can still be recovered from transaction calldata.
-Settlement runs leave pending API orders alone, resubmit an unexpired order not found by the API,
-and revoke expired/rejected/reverted orders before obtaining a fresh RFQ and
-nonce. API timeouts or unexpected failures leave the authorization for the next
+Settlement runs leave valid pending API orders alone and resubmit an unexpired
+order that the API has not received. They revoke expired, rejected, reverted,
+or below-floor authorizations before requesting a fresh RFQ and nonce. API timeouts or unexpected failures leave the authorization for the next
 run to reconcile. Only on-chain nonce consumption makes an order claimable.
 If settlement fails for one request, the action logs its base and request ID
 and continues through the rest of the batch and the other selected bases. It
@@ -195,25 +182,25 @@ tranche mode must be enabled explicitly in the relevant schedules.
 
 The unit suite uses a real USDC `MultiAssetARM` with both adapters, including
 1,000-run randomized USDe accounting coverage. It exercises both cooldown modes,
-mode changes, isolated native cooldowns, FIFO and batch claims, fixed request
-valuations, fixed gas deductions across request sizes, configuration changes,
-positive and negative claim reconciliation, requests too small to cover costs,
-RFQ fee losses, authorization validation, cancellation, replay and nonce-alias
-rejection, and access control.
+mode changes, isolated native cooldowns, FIFO and batch claims, gross pending
+valuation, exact payout boundaries and rounding, authorization validation,
+cancellation, replay and nonce-alias rejection, and access control.
 
 The fork suite pins mainnet block `26,531,928` and executes against the deployed
 USDe, sUSDe and Ethena mint/redeem contracts. It impersonates the Ethena admin to
 whitelist the new test adapters and assign a test relayer, and tests USDe,
-zero-day sUSDe, and native-cooldown sUSDe settlement. It does not call the live
-API or submit live orders.
+zero-day sUSDe, and native-cooldown sUSDe settlement. It also checks that a raised
+cross price invalidates an unexecuted quote, an executed order stays claimable,
+and sUSDe unwind works with unequal cross prices. It does not call the live API
+or submit live orders.
 
 The USDC Ethena smoke suite runs the full deployment manager on a mainnet fork
 and resolves the adapter proxies produced by script 045. It can run before
 mainnet deployment. It checks proxy implementations, ownership/operator,
 immutables, allowances, base registration and initial zero swap limits; swaps
 in both directions after local activation; and full USDe, zero-day sUSDe, and
-one-day native-cooldown sUSDe redemption into USDC, including RFQ fee losses and
-queue cleanup. Ethena whitelisting and relayer permissions are impersonated only
+one-day native-cooldown sUSDe redemption into USDC, including RFQs at the live
+cross-price floor and queue cleanup. Ethena whitelisting and relayer permissions are impersonated only
 inside the local settlement tests. No live deployments or orders are submitted.
 The existing Paxos smoke suite continues to cover PYUSD/USDG.
 
