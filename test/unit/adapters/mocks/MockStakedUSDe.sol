@@ -44,6 +44,24 @@ contract MockStakedUSDe is ERC20 {
         usde.transfer(receiver, assets);
     }
 
+    function previewRedeem(uint256 shares) external view returns (uint256) {
+        return convertToAssets(shares);
+    }
+
+    function previewWithdraw(uint256 assets) public view returns (uint256) {
+        return (assets * 1e18 + rate - 1) / rate;
+    }
+
+    function withdraw(uint256 assets, address receiver, address owner) external returns (uint256 shares) {
+        require(cooldownDuration == 0, "MockSUSDe: cooldown on");
+        shares = previewWithdraw(assets);
+        if (owner != msg.sender && allowance[owner][msg.sender] != type(uint256).max) {
+            allowance[owner][msg.sender] -= shares;
+        }
+        _burn(owner, shares);
+        usde.transfer(receiver, assets);
+    }
+
     /// @notice Test helper to mint sUSDe shares.
     function mint(address to, uint256 amount) external {
         _mint(to, amount);

@@ -204,12 +204,17 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         uint256 beforeEthenaAssets = _ethenaAssetValue();
         vm.prank(arm.owner());
         (uint256 requested, uint256 assetsExpected) = arm.requestBaseAssetRedeem(address(base), 1_000e18);
-        (,, amount,,,,) = adapter.requests(id);
+        {
+            (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
+            assertEq(queuedShares, requested, "queued shares");
+            amount = queuedAmount;
+        }
         expected = amount / 1e12 - 1e6;
-        assertEq(requested, 1_000e18, "requested shares");
+        assertGt(requested, 0, "requested shares");
+        assertLe(requested, 1_000e18, "requested share limit");
         assertEq(assetsExpected, expected, "expected USDC");
         assertEq(_pending(base), beforePending + expected, "pending assets after request");
-        assertEq(base.balanceOf(address(arm)), beforeBase, "requested base removed from ARM");
+        assertEq(base.balanceOf(address(arm)), beforeBase + 1_000e18 - requested, "requested base removed from ARM");
         assertEq(arm.totalAssets() + beforeEthenaAssets, beforeAssets + _ethenaAssetValue(), "request NAV delta");
     }
 
@@ -225,10 +230,11 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         uint256 beforeEthenaAssets = _ethenaAssetValue();
         uint256 beforePending = _pending(base);
         uint256 beforeUSDC = usdc.balanceOf(address(arm));
+        (uint256 queuedShares,,,,,,) = adapter.requests(id);
         vm.prank(arm.owner());
         (uint256 claimed, uint256 originalExpected, uint256 received) =
-            arm.claimBaseAssetRedeem(address(base), 1_000e18);
-        assertEq(claimed, 1_000e18, "claimed shares");
+            arm.claimBaseAssetRedeem(address(base), queuedShares);
+        assertEq(claimed, queuedShares, "claimed shares");
         assertEq(originalExpected, expected, "frozen expected USDC");
         assertEq(received, order.collateral_amount, "quoted USDC received");
         assertEq(usdc.balanceOf(address(arm)), beforeUSDC + received, "USDC returned to ARM");
