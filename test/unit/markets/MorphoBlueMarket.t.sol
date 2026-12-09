@@ -251,6 +251,14 @@ contract Unit_MorphoBlueMarket_Test is Test {
         uint256 maxRedeemBefore = wrapper.maxRedeem(address(this));
         wrapper.accrueInterest();
 
+        MorphoMarketState memory state = morpho.market(wrapper.marketId());
+        // 500 USDC borrowed at 0.001 per second for 100 seconds accrues 52.583333 USDC.
+        uint256 interest = 52_583_333;
+        assertEq(state.lastUpdate, block.timestamp, "interest materialized");
+        assertEq(state.totalBorrowAssets, 500e6 + interest, "accrued borrow assets");
+        assertEq(state.totalSupplyAssets, 1_000e6 + interest, "accrued supply assets");
+        assertGt(state.totalSupplyShares, shares, "fee shares minted");
+
         assertEq(wrapper.convertToAssets(shares), assetsBefore, "asset projection");
         assertEq(wrapper.convertToShares(100e6), sharesBefore, "share projection");
         assertEq(wrapper.maxWithdraw(address(this)), maxWithdrawBefore, "withdraw projection");
@@ -264,7 +272,16 @@ contract Unit_MorphoBlueMarket_Test is Test {
         uint256 maxAssets = wrapper.maxWithdraw(address(this));
         vm.expectRevert("insufficient liquidity");
         wrapper.withdraw(maxAssets + 1, address(this), address(this));
-        wrapper.withdraw(maxAssets, address(this), address(this));
+
+        uint256 armBalanceBefore = usdc.balanceOf(address(this));
+        uint256 sharesBefore = wrapper.balanceOf(address(this));
+        uint256 burnedShares = wrapper.withdraw(maxAssets, address(this), address(this));
+        assertEq(usdc.balanceOf(address(this)), armBalanceBefore + maxAssets, "USDC received by ARM");
+        assertEq(usdc.balanceOf(address(wrapper)), 0, "wrapper holds no withdrawn USDC");
+        assertGt(burnedShares, 0, "withdrawal burns shares");
+        assertEq(
+            burnedShares, sharesBefore - wrapper.balanceOf(address(this)), "returned shares match position decrease"
+        );
         assertEq(wrapper.maxWithdraw(address(this)), 0);
 
         morpho.setBorrowAssets(params, 600e6);
@@ -282,15 +299,62 @@ contract Unit_MorphoBlueMarket_Test is Test {
         assertLt(wrapper.maxRedeem(address(this)), wrapper.balanceOf(address(this)));
     }
 
-    function test_RevertWhen_NonArmMovesPosition() external {
-        vm.startPrank(attacker);
-        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
-        wrapper.deposit(1, attacker);
-        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
-        wrapper.withdraw(1, attacker, attacker);
-        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
-        wrapper.redeem(1, attacker, attacker);
+    function test_MaxWithdrawAndMaxRedeemAreLimitedToARMPosition() external {
+        usdc.mint(address(this), 1_000e6);
+        uint256 shares = wrapper.deposit(1_000e6, address(this));
+
+        address otherSupplier = makeAddr("other supplier");
+        usdc.mint(otherSupplier, 2_000e6);
+        vm.startPrank(otherSupplier);
+        usdc.approve(address(morpho), 2_000e6);
+        morpho.supply(params, 2_000e6, 0, otherSupplier, "");
         vm.stopPrank();
+
+        assertEq(wrapper.maxWithdraw(address(this)), 1_000e6, "assets capped at ARM position");
+        assertEq(wrapper.maxRedeem(address(this)), shares, "shares capped at ARM position");
+        assertEq(wrapper.maxWithdraw(otherSupplier), 0, "non-ARM has no withdrawable assets");
+        assertEq(wrapper.maxRedeem(otherSupplier), 0, "non-ARM has no redeemable shares");
+    }
+
+    function test_RevertWhen_DepositCallerOrReceiverIsNotARM() external {
+        usdc.mint(address(this), 1e6);
+
+        vm.prank(attacker);
+        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
+        wrapper.deposit(1e6, address(this));
+
+        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
+        wrapper.deposit(1e6, attacker);
+    }
+
+    function test_RevertWhen_WithdrawCallerReceiverOrOwnerIsNotARM() external {
+        usdc.mint(address(this), 1e6);
+        wrapper.deposit(1e6, address(this));
+
+        vm.prank(attacker);
+        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
+        wrapper.withdraw(1e6, address(this), address(this));
+
+        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
+        wrapper.withdraw(1e6, attacker, address(this));
+
+        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
+        wrapper.withdraw(1e6, address(this), attacker);
+    }
+
+    function test_RevertWhen_RedeemCallerReceiverOrOwnerIsNotARM() external {
+        usdc.mint(address(this), 1e6);
+        uint256 shares = wrapper.deposit(1e6, address(this));
+
+        vm.prank(attacker);
+        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
+        wrapper.redeem(shares, address(this), address(this));
+
+        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
+        wrapper.redeem(shares, attacker, address(this));
+
+        vm.expectRevert(MorphoBlueMarket.OnlyARM.selector);
+        wrapper.redeem(shares, address(this), attacker);
     }
 
     function test_CollectRewardsRoutesAssetToArmAndOtherTokensToHarvester() external {
