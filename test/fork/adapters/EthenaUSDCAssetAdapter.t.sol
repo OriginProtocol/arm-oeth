@@ -234,12 +234,11 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     function test_SUSDe_NativeCooldown_EthenaSettlement() public {
         vm.prank(IEthenaAdmin(Mainnet.SUSDE).owner());
         IEthenaAdmin(Mainnet.SUSDE).setCooldownDuration(1 days);
-        deal(Mainnet.SUSDE, address(this), 100e18);
-        IERC20(Mainnet.SUSDE).approve(address(susdeAdapter), 100e18);
-        susdeAdapter.requestRedeem(100e18);
+        (uint256 shares, uint256 amount) = _queueNativeCooldown();
         vm.warp(block.timestamp + 1 days);
         susdeAdapter.claimUnstake(0);
-        _settle(susdeAdapter, 100e18, IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)));
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)), amount);
+        _settle(susdeAdapter, shares, amount);
     }
 
     function test_SUSDe_NativeCooldown_ClonesMatureIndependently() public {
@@ -278,14 +277,68 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         IEthenaAdmin admin = IEthenaAdmin(Mainnet.SUSDE);
         vm.prank(admin.owner());
         admin.setCooldownDuration(1 days);
-        deal(Mainnet.SUSDE, address(this), 100e18);
-        IERC20(Mainnet.SUSDE).approve(address(susdeAdapter), 100e18);
-        susdeAdapter.requestRedeem(100e18);
+        (uint256 shares, uint256 amount) = _queueNativeCooldown();
 
         vm.prank(admin.owner());
         admin.setCooldownDuration(0);
         susdeAdapter.claimUnstake(0);
-        _settle(susdeAdapter, 100e18, IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)));
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)), amount);
+        _settle(susdeAdapter, shares, amount);
+    }
+
+    function _queueNativeCooldown() internal returns (uint256 shares, uint256 amount) {
+        IStakedUSDe susde = IStakedUSDe(Mainnet.SUSDE);
+        deal(Mainnet.SUSDE, address(this), 100e18);
+        susde.approve(address(susdeAdapter), 100e18);
+        uint256 underlying = susde.previewRedeem(100e18);
+        // The pinned fork quotes a three-digit USDe amount with six places of RFQ precision.
+        assertGe(underlying, 100e18);
+        assertLt(underlying, 1_000e18);
+        uint256 rounded = underlying / 1e12 * 1e12;
+        uint256 expectedShares = susde.previewWithdraw(rounded);
+
+        (shares,) = susdeAdapter.requestRedeem(100e18);
+        (uint256 queuedShares,, uint256 queuedAmount, address unstaker,,,) = susdeAdapter.requests(0);
+
+        assertEq(shares, expectedShares);
+        assertEq(queuedShares, shares);
+        assertLt(shares, 100e18, "rounding keeps some sUSDe");
+        assertEq(susde.balanceOf(address(this)), 100e18 - shares);
+        assertEq(susde.balanceOf(unstaker), 0, "all transferred shares burned");
+        assertEq(queuedAmount, rounded);
+        assertEq(susde.cooldowns(unstaker).underlyingAmount, rounded);
+        return (shares, rounded);
+    }
+
+    function test_SUSDe_NativeCooldown_UnwindReturnsExactUSDe() public {
+        (MultiAssetARM arm, Resolver resolver,) = _deployARMAdapters();
+        SUSDeAssetAdapter adapter = SUSDeAssetAdapter(resolver.resolve("USDC_ARM_SUSDE_ADAPTER"));
+        vm.prank(IEthenaAdmin(Mainnet.SUSDE).owner());
+        IEthenaAdmin(Mainnet.SUSDE).setCooldownDuration(1 days);
+        vm.prank(adapter.operator());
+        adapter.setExpectedRedeemCosts(0, 0);
+        deal(Mainnet.SUSDE, address(arm), 100e18);
+
+        vm.prank(arm.operator());
+        (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(Mainnet.SUSDE, 100e18);
+        (,, uint256 amount, address unstaker,,,) = adapter.requests(0);
+        assertEq(IStakedUSDe(Mainnet.SUSDE).cooldowns(unstaker).underlyingAmount, amount);
+        assertLt(shares, 100e18);
+
+        IERC20 usde = IERC20(Mainnet.USDE);
+        uint256 beforeUSDe = usde.balanceOf(address(arm));
+        vm.warp(block.timestamp + 1 days);
+        uint256 command = adapter.encodeUnwindClaim(0, bytes32(0));
+        vm.prank(arm.operator());
+        (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived) =
+            arm.claimBaseAssetRedeem(Mainnet.SUSDE, command);
+
+        assertEq(sharesClaimed, shares);
+        assertEq(assetsExpected, expected);
+        assertEq(assetsReceived, 0);
+        assertEq(usde.balanceOf(address(arm)), beforeUSDe + amount);
+        assertEq(usde.balanceOf(address(adapter)), 0);
+        assertEq(IERC20(Mainnet.SUSDE).balanceOf(address(arm)), 100e18 - shares);
     }
 
     function test_USDe_FullARMFlow_RealizesRFQFee() public {
@@ -512,7 +565,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
             // Splitting sUSDe valuation into several requests can round by one USDC atomic unit per request.
             assertApproxEqAbs(arm.totalAssets(), beforeAssets - estimatedLoss, count);
         }
-        if (mode != 1) assertEq(IERC20(flow.base).balanceOf(address(arm)), 0);
+        if (mode == 0) assertEq(IERC20(flow.base).balanceOf(address(arm)), 0);
         if (mode == 2) {
             vm.warp(block.timestamp + 1 days);
             for (uint256 i; i < count; ++i) {
