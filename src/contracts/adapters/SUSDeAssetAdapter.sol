@@ -5,7 +5,7 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20, IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {IAssetAdapter, IStakedUSDe} from "../Interfaces.sol";
+import {IARMBaseAssets, IAssetAdapter, IStakedUSDe} from "../Interfaces.sol";
 import {EthenaUnstaker} from "../EthenaUnstaker.sol";
 import {OwnableOperable} from "../OwnableOperable.sol";
 
@@ -99,6 +99,9 @@ contract SUSDeAssetAdapter is Initializable, IAssetAdapter, OwnableOperable {
     /// @return assetsExpected Gross pending value in 6-decimal USDC units.
     function requestRedeem(uint256 shares) external onlyARM returns (uint256 sharesRequested, uint256 assetsExpected) {
         require(shares > 0, "Adapter: zero shares");
+
+        (,,,,,,,, address usdeAdapter) = IARMBaseAssets(arm).baseAssetConfigs(address(usde));
+        require(usdeAdapter != address(0), "Adapter: USDe not registered");
 
         assetsExpected = susde.previewRedeem(shares) / USDE_SCALE;
         require(assetsExpected > 0, "Adapter: amount too small");

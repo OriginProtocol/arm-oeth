@@ -40,19 +40,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         usde.mint(address(susde), 1_000_000e18);
         susde.setRate(1.25e18);
 
-        Proxy armProxy = new Proxy();
-        MultiAssetARM armImpl = new MultiAssetARM(address(usdc), 10 minutes, 1e6, 100e6);
-        usdc.mint(address(this), 100_000e6);
-        usdc.approve(address(armProxy), type(uint256).max);
-        armProxy.initialize(
-            address(armImpl),
-            address(this),
-            abi.encodeCall(
-                MultiAssetARM.initialize, ("USDC ARM", "ARM-USDC", address(this), 0, address(this), address(0))
-            )
-        );
-        arm = MultiAssetARM(payable(address(armProxy)));
-        arm.deposit(10_000e6);
+        arm = _deployARM();
 
         usdeAdapter = USDeAssetAdapter(
             _proxy(address(new USDeAssetAdapter(address(arm), address(usde), address(usdc), address(minting))))
@@ -65,6 +53,22 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
             address(susde), address(susdeAdapter), 0.998e36, 1e36, 1_000_000e6, 1_000_000e18, 0.999e36, false
         );
         minting.setWhitelisted(address(usdeAdapter));
+    }
+
+    function _deployARM() internal returns (MultiAssetARM newArm) {
+        Proxy armProxy = new Proxy();
+        MultiAssetARM armImpl = new MultiAssetARM(address(usdc), 10 minutes, 1e6, 100e6);
+        usdc.mint(address(this), 100_000e6);
+        usdc.approve(address(armProxy), type(uint256).max);
+        armProxy.initialize(
+            address(armImpl),
+            address(this),
+            abi.encodeCall(
+                MultiAssetARM.initialize, ("USDC ARM", "ARM-USDC", address(this), 0, address(this), address(0))
+            )
+        );
+        newArm = MultiAssetARM(payable(address(armProxy)));
+        newArm.deposit(10_000e6);
     }
 
     function _proxy(address impl) internal returns (address) {
@@ -150,6 +154,39 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         (,, uint256 received) = arm.claimBaseAssetRedeem(address(usde), 200e18);
         assertEq(received, 199.9e6);
         vm.stopPrank();
+    }
+
+    function test_SUSDe_RequiresUSDeRegistrationBeforeRequestingWithdrawal() public {
+        MultiAssetARM newArm = _deployARM();
+        Proxy proxy = new Proxy();
+        SUSDeAssetAdapter adapter = new SUSDeAssetAdapter(address(newArm), address(usde), address(usdc), address(susde));
+        proxy.initialize(address(adapter), address(this), abi.encodeCall(SUSDeAssetAdapter.initialize, (address(this))));
+        adapter = SUSDeAssetAdapter(address(proxy));
+        newArm.addBaseAsset(address(susde), address(adapter), 0.998e36, 1e36, 0, 0, 0.999e36, false);
+        susde.mint(address(newArm), 80e18);
+        uint256 nav = newArm.totalAssets();
+
+        assertGt(susde.cooldownDuration(), 0);
+        vm.expectRevert("Adapter: USDe not registered");
+        newArm.requestBaseAssetRedeem(address(susde), 80e18);
+
+        susde.setCooldownDuration(0);
+        vm.expectRevert("Adapter: USDe not registered");
+        newArm.requestBaseAssetRedeem(address(susde), 80e18);
+
+        assertEq(adapter.totalRequests(), 0);
+        assertEq(newArm.totalAssets(), nav);
+        assertEq(susde.balanceOf(address(newArm)), 80e18);
+        (,,,,, uint128 pending,,,) = newArm.baseAssetConfigs(address(susde));
+        assertEq(pending, 0);
+
+        address newUSDeAdapter =
+            _proxy(address(new USDeAssetAdapter(address(newArm), address(usde), address(usdc), address(minting))));
+        newArm.addBaseAsset(address(usde), newUSDeAdapter, 0.998e36, 1e36, 0, 0, 0.999e36, true);
+        (uint256 shares,) = newArm.requestBaseAssetRedeem(address(susde), 80e18);
+        newArm.claimBaseAssetRedeem(address(susde), shares);
+        assertEq(usde.balanceOf(address(newArm)), 100e18);
+        assertEq(newArm.totalAssets(), nav);
     }
 
     function test_SUSDe_MatureClaimClearsPendingWhileUSDeQuoteIsBelowFloor() public {
