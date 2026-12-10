@@ -63,6 +63,7 @@ const fixture = ({
   const transactions = new Map();
   const logs = [];
   let timestamp = 1000;
+  let nextPendingIndex = 0;
   let status = "not_found";
   let quoteNumber = 0;
   let minimumPayout = 99_900_000n;
@@ -80,7 +81,7 @@ const fixture = ({
     },
     reservedNonces: async (nonce) => reserved.has(nonce),
     requests: async (id) => requests[Number(id)],
-    nextPendingIndex: async () => 0n,
+    nextPendingIndex: async () => BigInt(nextPendingIndex),
     totalRequests: async () => BigInt(requests.length),
     orderExecuted: async (id) => executed.has(Number(id)),
     claimUnstake: async (id) => {
@@ -137,8 +138,19 @@ const fixture = ({
     },
     arm: {
       claimBaseAssetRedeem: async (base, shares) => {
+        let next = nextPendingIndex;
+        let remaining = shares;
+        while (remaining > 0n && executed.has(next)) {
+          remaining -= requests[next].shares;
+          next++;
+        }
+        assert.equal(
+          remaining,
+          0n,
+          "claim must cover a whole executed FIFO prefix",
+        );
         calls.push({ claim: shares, base });
-        return tx("claimBaseAssetRedeem");
+        return { ...tx("claimBaseAssetRedeem"), next };
       },
     },
     baseAddress: mainnet.sUSDe,
@@ -166,8 +178,13 @@ const fixture = ({
         return { tx: "ethena-tx" };
       },
     },
-    confirm: async (transaction) => calls.push(`confirmed:${transaction.name}`),
+    confirm: async (transaction) => {
+      calls.push(`confirmed:${transaction.name}`);
+      if (transaction.name === "claimBaseAssetRedeem")
+        nextPendingIndex = transaction.next;
+    },
     log: () => {},
+    logError: () => {},
   };
   return {
     ctx,
@@ -556,28 +573,128 @@ test("ready USDe or zero-day sUSDe requests confirm authorization before API sub
   assert.equal(calls.find((call) => call.quote).quote, 100n * 10n ** 18n);
 });
 
-test("executed requests leave room to settle the next request and reach the claim minimum", async () => {
+test("settlement clears a previously executed head below the claim threshold before quoting the next", async () => {
   const { ctx, calls, requests, executed } = fixture();
   requests.push(request(), request());
-
-  await settlePendingRequests(ctx, { maxRequests: 1 });
+  await settlePendingRequests(ctx);
   executed.add(0);
-  await claimReadyRequests(ctx, { minAmount: 150 });
-  assert.equal(
-    calls.some((call) => call.claim),
-    false,
-  );
+  assert.equal(requests[0].usdcAmount, 99_900_000n);
 
+  calls.length = 0;
   await settlePendingRequests(ctx, { maxRequests: 1 });
+
+  assert.equal(calls[0].claim, requests[0].shares);
+  const quoteIndex = calls.findIndex((call) => call.quote);
+  assert(quoteIndex > calls.indexOf("confirmed:claimBaseAssetRedeem"));
+  assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
   assert.notEqual(requests[1].orderHash, ZeroHash);
   assert.equal(requests[2].orderHash, ZeroHash);
-
-  executed.add(1);
-  await claimReadyRequests(ctx, { minAmount: 150 });
-  assert.equal(calls.find((call) => call.claim).claim, 160n * 10n ** 18n);
 });
 
-test("settlement continues across failed requests and bases, then reports failure", async () => {
+test("settlement claims an order that executes during submission even on the last attempt", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request());
+  const submit = ctx.api.submit;
+  ctx.api.submit = async (order) => {
+    const result = await submit(order);
+    executed.add(0);
+    return result;
+  };
+
+  await settlePendingRequests(ctx, { maxRequests: 1 });
+
+  const submission = calls.findIndex((call) => call.submitted);
+  const claim = calls.findIndex((call) => call.claim);
+  assert(submission >= 0 && claim > submission);
+  assert.equal(calls[claim].claim, requests[0].shares);
+  assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
+  assert.equal(requests[1].orderHash, ZeroHash);
+});
+
+test("settlement can quote the next head after same-run execution and confirmed claim", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request());
+  const submit = ctx.api.submit;
+  ctx.api.submit = async (order) => {
+    const result = await submit(order);
+    executed.add(Number(await ctx.adapter.nextPendingIndex()));
+    return result;
+  };
+
+  await settlePendingRequests(ctx, { maxRequests: 2 });
+
+  assert.equal(await ctx.adapter.nextPendingIndex(), 2n);
+  assert.equal(calls.filter((call) => call.submitted).length, 2);
+  assert(
+    calls.findLastIndex((call) => call.quote) >
+      calls.indexOf("confirmed:claimBaseAssetRedeem"),
+  );
+});
+
+test("settlement stops at a head that is cooling down, below the floor or pending", async () => {
+  for (const condition of ["cooling down", "below the floor", "pending"]) {
+    const { ctx, calls, requests, setMinimumPayout, setStatus } = fixture();
+    requests.push(request());
+    if (condition === "cooling down") requests[0].unstaker = unstaker;
+    if (condition === "below the floor") setMinimumPayout(99_900_001n);
+    if (condition === "pending") {
+      await settleRequest(ctx, 0n);
+      setStatus("pending");
+    }
+    calls.length = 0;
+
+    await settlePendingRequests(ctx);
+
+    assert.equal(await ctx.adapter.nextPendingIndex(), 0n, condition);
+    assert.equal(requests[1].orderHash, ZeroHash, condition);
+    assert.equal(
+      calls.some((call) => call.submitted || call.claim),
+      false,
+      condition,
+    );
+    assert.equal(
+      calls.filter((call) => call.quote).length,
+      condition === "below the floor" ? 1 : 0,
+      condition,
+    );
+  }
+});
+
+test("settlement caps the executed prefix it claims and leaves later RFQs for another run", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request(), request());
+  executed.add(0);
+  executed.add(1);
+  requests[0].usdcAmount = 99_900_000n;
+  requests[1].usdcAmount = 99_900_000n;
+
+  await settlePendingRequests(ctx, { maxRequests: 1 });
+
+  assert.equal(calls.filter((call) => call.claim).length, 1);
+  assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
+  assert.equal(
+    calls.some((call) => call.quote),
+    false,
+  );
+});
+
+test("settlement stops before the next RFQ when the head claim fails", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request());
+  executed.add(0);
+  requests[0].usdcAmount = 99_900_000n;
+  ctx.arm.claimBaseAssetRedeem = async () => {
+    throw new Error("claim reverted");
+  };
+
+  await assert.rejects(settlePendingRequests(ctx), /claim reverted/);
+  assert.equal(
+    calls.some((call) => call.quote),
+    false,
+  );
+});
+
+test("settlement stops at a failed head and continues on other bases", async () => {
   const usde = fixture();
   const susde = fixture();
   usde.requests.push(request(), request());
@@ -609,7 +726,7 @@ test("settlement continues across failed requests and bases, then reports failur
     (error) => {
       assert(error instanceof AggregateError);
       assert.equal(error.errors.length, 1);
-      assert.equal(error.errors[0].cause.errors[0].cause, quoteError);
+      assert.equal(error.errors[0].cause.cause, quoteError);
       return true;
     },
   );
@@ -618,9 +735,9 @@ test("settlement continues across failed requests and bases, then reports failur
     "Ethena USDE request 0: RFQ API unavailable",
   ]);
   assert.equal(usde.requests[0].orderHash, ZeroHash);
-  assert.notEqual(usde.requests[1].orderHash, ZeroHash);
+  assert.equal(usde.requests[1].orderHash, ZeroHash);
   assert.equal(usde.requests[2].orderHash, ZeroHash);
-  assert.equal(usde.calls.filter((call) => call.submitted).length, 1);
+  assert.equal(usde.calls.filter((call) => call.submitted).length, 0);
   assert.equal(susde.calls.filter((call) => call.submitted).length, 1);
 });
 

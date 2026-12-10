@@ -31,6 +31,7 @@ INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, not
 ('arm-oeth', 'mainnet_auto_request_ethena_withdraw', 'cd /app && pnpm hardhat autoRequestEthenaWithdraw --network mainnet',       '12 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_ethena_withdraw',   'cd /app && pnpm hardhat autoClaimEthenaWithdraw --network mainnet',         '40 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_usdc_withdraw',   'cd /app && pnpm hardhat autoRequestUSDCWithdraw --network mainnet',         '14 * * * *',            'UTC', false, NULL),
+('arm-oeth', 'mainnet_settle_usdc_ethena_withdraw', 'cd /app && pnpm hardhat settleUSDCEthenaWithdraw --network mainnet',        '*/10 * * * *',          'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_usdc_withdraw',     'cd /app && pnpm hardhat autoClaimUSDCWithdraw --network mainnet',           '44 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_collect_lido_fees',            'cd /app && pnpm hardhat collectLidoFees --network mainnet',                 '30 12 * * *',           'UTC', false, NULL),
 ('arm-oeth', 'mainnet_collect_etherfi_fees',         'cd /app && pnpm hardhat collectEtherFiFees --network mainnet',              '45 23 * * *',           'UTC', false, NULL),
