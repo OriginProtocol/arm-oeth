@@ -18,6 +18,11 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     uint256 private _deprecatedUnstakeRemainders;
     address private unstakerImplementation;
 
+    /// @param _arm USDC ARM proxy that owns the base asset and calls the adapter.
+    /// @param _usde USDe token address.
+    /// @param _usdc USDC settlement token address.
+    /// @param _minting Ethena mint and redeem contract address.
+    /// @param _susde Registered sUSDe vault token to redeem for USDe.
     constructor(address _arm, address _usde, address _usdc, address _minting, address _susde)
         AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting, _susde)
     {
@@ -25,21 +30,25 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
         require(susde.asset() == _usde, "Adapter: invalid sUSDe");
     }
 
+    /// @dev Deploy the implementation used by each cooldown clone. The adapter proxy owns the unstaker.
     function _initializeAdapter() internal override {
-        // Initialization runs in the adapter proxy, which owns the unstaker's cooldown and claim flow.
         unstakerImplementation = address(new EthenaUnstaker(address(this), susde));
     }
 
     /// @notice sUSDe exchange rate at dollar parity in USDC units. 1e6 = 1 USDC before fees.
+    /// @param shares Amount in 18-decimal sUSDe shares. 1e18 = 1 sUSDe.
     function convertToAssets(uint256 shares) external view returns (uint256) {
         return susde.convertToAssets(shares) / USDE_SCALE;
     }
 
     /// @notice Converts USDC units to sUSDe shares using the current sUSDe exchange rate.
+    /// @param assets Amount in 6-decimal USDC units. 1e6 = 1 USDC.
     function convertToShares(uint256 assets) external view returns (uint256) {
         return susde.convertToShares(assets * USDE_SCALE);
     }
 
+    /// @notice Queue sUSDe for settlement, starting a native cooldown when required.
+    /// @param shares Maximum amount to burn in 18-decimal sUSDe shares. 1e18 = 1 sUSDe.
     function requestRedeem(uint256 shares) external onlyARM returns (uint256, uint256) {
         require(shares > 0, "Adapter: zero shares");
         uint256 maxShares = susde.convertToShares(MAX_USDE_PER_REQUEST);
@@ -63,14 +72,20 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     }
 
     /// @notice Release a native cooldown to this adapter after maturity or when Ethena disables cooldowns.
+    /// @param requestId Queued sUSDe redemption whose native cooldown is ready to claim.
     function claimUnstake(uint256 requestId) external onlyOperatorOrOwner {
         _claimUnstake(requests[requestId]);
     }
 
+    /// @dev Claim any pending native cooldown before returning the request's USDe to the ARM.
+    /// @param request Pending sUSDe redemption at the head of the queue.
     function _prepareUnwind(uint256, Request storage request) internal override {
         if (request.unstaker != address(0)) _claimUnstake(request);
     }
 
+    /// @dev Claim matured USDe from the clone and require the amount received to match the queued amount.
+    ///      Ethena also lets the clone claim immediately when cooldowns are disabled.
+    /// @param request Stored redemption with an active native cooldown.
     function _claimUnstake(Request storage request) internal {
         address unstaker = request.unstaker;
         require(unstaker != address(0), "Adapter: no cooldown");
