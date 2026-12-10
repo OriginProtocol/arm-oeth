@@ -53,6 +53,11 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         _;
     }
 
+    /// @param _arm USDC ARM proxy that owns the base asset and calls the adapter.
+    /// @param _usde USDe token address.
+    /// @param _usdc USDC settlement token address.
+    /// @param _minting Ethena mint and redeem contract address.
+    /// @param _baseAsset Registered USDe or sUSDe token whose ARM cross price sets the RFQ floor.
     constructor(address _arm, address _usde, address _usdc, address _minting, address _baseAsset) {
         require(_arm != address(0) && _minting != address(0), "Adapter: invalid address");
         arm = _arm;
@@ -87,6 +92,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         _initializeAdapter();
     }
 
+    /// @dev Hook for derived adapters to perform setup during proxy initialization.
     function _initializeAdapter() internal virtual {}
 
     function asset() external view returns (address) {
@@ -98,6 +104,8 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     ///      The on-chain Signature struct uses signature_type=1 and empty signature_bytes.
     ///      Orders cannot share nonces, including Ethena's uint64 nonce aliases.
     ///      Net USDC proceeds must meet the ARM's live valuation of the pending USDe.
+    /// @param requestId Queued redemption to settle.
+    /// @param order Exact Ethena order for the request. Amounts use 18 decimals for USDe and 6 for USDC.
     function authorizeOrder(uint256 requestId, IEthenaMinting.Order calldata order) external onlyOperatorOrOwner {
         Request storage request = requests[requestId];
         require(request.shares > 0 && request.unstaker == address(0), "Adapter: request not ready");
@@ -139,6 +147,9 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         request.usdcAmount = 0;
     }
 
+    /// @dev Verify that Ethena has not consumed the nonce, then revoke the order hash.
+    /// @param requestId Queued redemption whose authorization is being revoked.
+    /// @param request Stored redemption and its active order.
     function _revokeOrder(uint256 requestId, Request storage request) internal {
         bytes32 orderHash = request.orderHash;
         minting.verifyNonce(address(this), request.nonce);
@@ -147,6 +158,9 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         emit OrderCancelled(requestId, orderHash);
     }
 
+    /// @notice Validate an authorized Ethena order against the ARM's live cross-price floor.
+    /// @dev Ethena submits empty signature bytes. This adapter validates the order hash against stored authorization.
+    /// @param hash EIP-712 order hash returned by Ethena's mint and redeem contract.
     function isValidSignature(bytes32 hash, bytes calldata) external view returns (bytes4) {
         uint256 idPlusOne = orderRequestIdsPlusOne[hash];
         if (idPlusOne == 0) return bytes4(0xffffffff);
@@ -157,6 +171,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     }
 
     /// @notice True only when Ethena has consumed this non-zero nonce. Unexpected failures propagate.
+    /// @param requestId Queued redemption whose authorized nonce is checked.
     function orderExecuted(uint256 requestId) public view returns (bool) {
         Request storage request = requests[requestId];
         if (request.orderHash == bytes32(0)) return false;
@@ -174,6 +189,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
     /// @notice Claim exact whole FIFO requests after Ethena has burned USDe and settled USDC.
     /// @dev A value from encodeUnwindClaim uses the same ARM claim accounting to unwind an unexecuted head.
+    /// @param shares Total base amount to claim in 18-decimal units, or an encoded unwind command.
     function redeem(uint256 shares)
         external
         onlyARM
@@ -205,6 +221,11 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         return UNWIND_CLAIM_FLAG | uint256(keccak256(abi.encode(address(this), expectedRequestId, expectedOrderHash)));
     }
 
+    /// @dev Unwind the current FIFO head, return its USDe to the ARM, and advance the queue.
+    /// @param command Value from encodeUnwindClaim binding the expected FIFO head and order hash.
+    /// @return sharesClaimed Base amount removed from the queue in 18-decimal units.
+    /// @return assetsExpected Gross pending amount cleared by the ARM in 6-decimal USDC units.
+    /// @return assetsReceived USDC received, always zero because the unwind returns USDe.
     function _unwindHead(uint256 command)
         internal
         returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
@@ -227,6 +248,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         return (sharesClaimed, assetsExpected, 0);
     }
 
+    /// @dev Require USDe to be registered as a base asset so the ARM values the returned balance.
     function _requireRegisteredUSDe() internal view {
         address[] memory bases = IARMBaseAssets(arm).getBaseAssets();
         for (uint256 i; i < bases.length; ++i) {
@@ -235,25 +257,34 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         revert("Adapter: USDe not registered");
     }
 
+    /// @dev Require the request's underlying USDe to be available before unwind.
+    ///      The first argument gives overrides the FIFO request ID.
+    /// @param request Pending redemption at the head of the queue.
     function _prepareUnwind(uint256, Request storage request) internal virtual {
         require(request.unstaker == address(0), "Adapter: request not ready");
     }
 
     /// @notice Current minimum net payout in USDC units. At 0.999, 1 million USDe requires 999,000 USDC.
+    /// @param requestId Queued redemption to value at its base asset's current ARM cross price.
     function minimumRedeemUSDC(uint256 requestId) external view returns (uint256) {
         Request storage request = requests[requestId];
         require(request.shares > 0, "Adapter: no request");
         return _minimumRedeemUSDC(request.usdeAmount);
     }
 
+    /// @dev Apply the registered base asset's live cross price to gross USDC.
+    ///      Round up because the ARM marks the aggregate pending balance.
+    /// @param usdeAmount Rounded underlying amount in 18-decimal units. 1e18 = 1 USDe.
+    /// @return Minimum net payout in 6-decimal USDC units. 1e6 = 1 USDC.
     function _minimumRedeemUSDC(uint256 usdeAmount) internal view returns (uint256) {
         (,,,, uint128 crossPrice,,,, address adapter) = IARMBaseAssets(arm).baseAssetConfigs(baseAsset);
         require(adapter == address(this) && crossPrice > 0, "Adapter: base not registered");
-        // The ARM marks aggregate gross pending USDC. Round up so removing one request cannot reduce NAV by dust.
         return Math.mulDiv(usdeAmount / USDE_SCALE, crossPrice, PRICE_SCALE, Math.Rounding.Ceil);
     }
 
     /// @dev Ethena truncates RFQ amounts to nine significant digits, e.g. 1,000.123459 to 1,000.12345 USDe.
+    /// @param amount Underlying amount before RFQ rounding in 18-decimal units. 1e18 = 1 USDe.
+    /// @return Amount rounded down in the same units.
     function _roundRFQAmount(uint256 amount) internal pure returns (uint256) {
         require(amount <= MAX_USDE_PER_REQUEST, "Adapter: USDe amount exceeds request cap");
         uint256 magnitude = Math.log10(amount);
@@ -262,6 +293,12 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         return amount / unit * unit;
     }
 
+    /// @dev Append a redemption to the FIFO queue. The ARM applies its cross price to the gross pending value.
+    /// @param shares Actual base amount used for the redemption in 18-decimal units.
+    /// @param usdeAmount Rounded underlying amount to settle in 18-decimal units. 1e18 = 1 USDe.
+    /// @param unstaker Clone holding the native cooldown, or the zero address if USDe is already available.
+    /// @return sharesRequested Base amount queued in 18-decimal units.
+    /// @return assetsExpected Gross pending amount in 6-decimal USDC units. 1e6 = 1 USDC.
     function _queue(uint256 shares, uint256 usdeAmount, address unstaker)
         internal
         returns (uint256 sharesRequested, uint256 assetsExpected)
