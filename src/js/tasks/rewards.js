@@ -38,11 +38,17 @@ async function claimMerklRewards(marketVaultAddress, signer) {
   await logTxDetails(tx, "merkleClaim");
 }
 
-async function collectMorphoRewards({ arm, tokens, signer }) {
+async function collectMorphoRewards({
+  arm,
+  tokens,
+  market: marketOverride,
+  signer,
+}) {
   const armName = normalizeArmName(arm);
   let marketAddress;
   let marketAbi = "MorphoMarket";
   let args = [];
+  let expectedArm;
 
   if (armName === "USDC") {
     if (!tokens?.trim()) {
@@ -58,11 +64,23 @@ async function collectMorphoRewards({ arm, tokens, signer }) {
     });
 
     const usdcArm = await resolveArmContract(armName);
-    marketAddress = await usdcArm.activeMarket();
-    if (marketAddress === ZeroAddress) {
-      throw new Error("The USDC ARM has no active lending market");
+    if (marketOverride === undefined) {
+      marketAddress = await usdcArm.activeMarket();
+      if (marketAddress === ZeroAddress) {
+        throw new Error("The USDC ARM has no active lending market");
+      }
+    } else {
+      const address = marketOverride.trim();
+      marketAddress = isAddress(address) ? getAddress(address) : ZeroAddress;
+      if (marketAddress === ZeroAddress) {
+        throw new Error(`Invalid --market address: "${address}"`);
+      }
+      // The wrapper's ARM remains the same even after the market is removed.
+      expectedArm = getAddress(await usdcArm.getAddress());
     }
+
     marketAbi = [
+      "function arm() view returns (address)",
       "function collectRewards(address[] tokens) returns (uint256[] amounts)",
     ];
     args = [rewardTokens];
@@ -73,12 +91,21 @@ async function collectMorphoRewards({ arm, tokens, signer }) {
     if (tokens !== undefined) {
       throw new Error("--tokens is only supported for the USDC ARM");
     }
+    if (marketOverride !== undefined) {
+      throw new Error("--market is only supported for the USDC ARM");
+    }
     marketAddress = await parseDeployedAddress(
       legacyMarketDeployments[armName],
     );
   }
 
   const market = await ethers.getContractAt(marketAbi, marketAddress, signer);
+  if (
+    expectedArm !== undefined &&
+    getAddress(await market.arm()) !== expectedArm
+  ) {
+    throw new Error(`Market ${marketAddress} does not belong to the USDC ARM`);
+  }
   log(`About to collect rewards from the Morpho market at ${marketAddress}.`);
   const tx = await market.collectRewards(...args);
   await logTxDetails(tx, "collectRewards");

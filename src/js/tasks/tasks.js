@@ -714,10 +714,16 @@ subtask("collectRewards", "Collect rewards")
     undefined,
     types.string,
   )
-  .setAction(async ({ arm, tokens }) => {
+  .addOptionalParam(
+    "market",
+    "USDC Morpho wrapper address (defaults to the active market)",
+    undefined,
+    types.string,
+  )
+  .setAction(async ({ arm, tokens, market }) => {
     const signer = await getSigner();
 
-    await collectMorphoRewards({ arm, tokens, signer });
+    await collectMorphoRewards({ arm, tokens, market, signer });
   });
 task("collectRewards").setAction(async (_, __, runSuper) => {
   return runSuper();
