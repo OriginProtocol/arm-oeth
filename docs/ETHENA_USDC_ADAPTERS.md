@@ -9,6 +9,7 @@ unpegged so the ARM uses the vault exchange rate to value sUSDe.
 ## sUSDe withdrawals
 
 1. The ARM operator calls `requestBaseAssetRedeem(SUSDE, shares)`. The adapter
+   requires USDe to be registered so the ARM will value the returned asset. It
    rounds the underlying down to a whole USDC atomic unit and leaves the
    unused sUSDe shares in the ARM. With zero cooldown, it withdraws that USDe
    into the adapter immediately. With a positive cooldown, it starts a native
@@ -56,13 +57,14 @@ the ARM and removes the pending value in the same transaction.
 
 The two marks start at 0.999. At the sUSDe claim, the ARM switches from marking a
 pending sUSDe withdrawal to marking the returned USDe. Equal marks are neutral
-apart from USDC rounding. Keep the USDe mark at or above the sUSDe mark. For
-example, when raising both marks in separate transactions, update USDe first.
+apart from USDC rounding. Keep both marks equal and update them in a single
+Safe batch. A higher USDe mark creates a predictable NAV gain that new LPs can
+share in at existing LPs' expense. A lower USDe mark reduces NAV on claim.
 The ARM restricts lowering either mark while the asset has meaningful exposure.
 
 The Origin multisig helper's Guard fails the review of a proposed cross-price
-update if its final USDe mark would be below sUSDe. Athena monitors the actual
-on-chain pair once both markets are registered and alerts on any inversion.
+update if the final USDe and sUSDe marks differ. Athena checks the on-chain
+pair once both markets are registered and alerts on any difference.
 Matured claims remain available on-chain so a pricing mistake does not block
 the sUSDe queue.
 
