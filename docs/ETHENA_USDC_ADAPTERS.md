@@ -88,6 +88,24 @@ For sUSDe, a cooldown claim releases USDe into the adapter for RFQ settlement.
 The ARM receives only USDC from this adapter. An sUSDe request stays queued
 until Ethena settles a quote that meets the sUSDe cross-price floor.
 
+### Cross-price floor and liquidity trade-off
+
+The cross price sets both the ARM's carrying value for pending redemptions and
+the minimum net USDC payout that Ethena may settle. This keeps Talos from
+writing fee or gas estimates into NAV and prevents it from accepting a payout
+below the ARM's valuation at execution. The ARM's existing price guard also
+prevents the Safe from lowering a cross price while the ARM has meaningful
+on-hand or pending exposure to that base asset.
+
+The design accepts delayed liquidity when Ethena's quotes stay below the
+floor to protect the ARM's carrying value. A USDe unwind clears its FIFO
+head and returns USDe inventory without providing USDC. That inventory
+still counts as exposure. An sUSDe request stays pending and can block claims
+behind it in that adapter's FIFO queue. Returning USDe from an sUSDe request would switch the asset's valuation
+to the USDe cross price. Restaking the USDe would restore sUSDe inventory.
+It would produce no USDC, and the ARM's sell price cannot go below the
+sUSDe cross price.
+
 ## Deployment and activation
 
 `045_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies bound to the
