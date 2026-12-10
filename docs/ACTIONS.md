@@ -133,15 +133,15 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 Ethena requests queue gross USDe value. Settlement uses the selected base's
 live ARM cross price as the minimum net USDC payout, including fee and gas
-deductions. Quotes below that floor remain queued for retry or unwind. If a
-price increase invalidates an authorized order, settlement cancels the order
-once it confirms the order has not executed, then requotes.
+deductions. Quotes below that floor remain queued for retry. The USDe adapter
+also supports unwind. If a price increase invalidates an authorized order,
+settlement cancels it once it confirms the order has not executed, then requotes.
 
 | Action                     | Cron          | Description                                                                         |
 | -------------------------- | ------------- | ----------------------------------------------------------------------------------- |
 | `autoRequestUSDCWithdraw`  | `14 * * * *`  | Submit Paxos redemptions by default. Queue Ethena redemptions when selected.        |
 | `settleUSDCEthenaWithdraw` | Not scheduled | Release eligible sUSDe cooldowns and authorize and submit Ethena RFQs.              |
-| `unwindUSDCEthenaWithdraw` | Not scheduled | Return USDe from an unexecuted Ethena FIFO head to the USDC ARM. |
+| `unwindUSDCEthenaWithdraw` | Not scheduled | Return USDe from the USDe adapter’s unexecuted FIFO head to the USDC ARM. |
 | `autoClaimUSDCWithdraw`    | `44 * * * *`  | Claim settled Paxos redemptions by default. Claim Ethena redemptions when selected. |
 | `collectUSDCFees`          | `50 23 * * *` | Collect fees from USDC ARM                                                          |
 | `allocateUSDC`             | `26 * * * *`  | Allocate liquidity for USDC ARM                                                     |
@@ -161,9 +161,10 @@ The claim action's `--max-requests` defaults to 20 whole FIFO requests per
 Ethena adapter. Run settlement between request and claim. See the
 [Ethena rollout and scheduling instructions](ETHENA_USDC_ADAPTERS.md#talos-withdrawal-actions).
 
-For a stuck Ethena FIFO head, run `unwindUSDCEthenaWithdraw` manually with
-`--base`, `--request-id`, and `--order-hash`. Use the current head ID and
-authorization hash. An unauthorized request uses the zero hash.
+For a stuck USDe FIFO head, run `unwindUSDCEthenaWithdraw` manually with
+`--base USDE`, `--request-id`, and `--order-hash`. Use the current head ID and
+authorization hash. An unauthorized request uses the zero hash. Queued sUSDe
+redemptions stay pending until they settle in USDC.
 
 The settlement action accepts the following flags.
 
