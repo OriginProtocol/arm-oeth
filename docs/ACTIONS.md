@@ -165,6 +165,8 @@ For a stuck USDe FIFO head, run `unwindUSDCEthenaWithdraw` manually with
 `--base USDE`, `--request-id`, and `--order-hash`. Use the current head ID and
 authorization hash. An unauthorized request uses the zero hash. Queued sUSDe
 redemptions stay pending until they settle in USDC.
+See the [cross-price floor and liquidity trade-off](ETHENA_USDC_ADAPTERS.md#cross-price-floor-and-liquidity-trade-off)
+for what happens when quotes stay below the floor.
 
 The settlement action accepts the following flags.
 
