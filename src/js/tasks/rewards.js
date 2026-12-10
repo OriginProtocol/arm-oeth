@@ -75,10 +75,10 @@ async function collectMorphoRewards({
       if (marketAddress === ZeroAddress) {
         throw new Error(`Invalid --market address: "${address}"`);
       }
-      // The wrapper's ARM remains the same even after the market is removed.
-      expectedArm = getAddress(await usdcArm.getAddress());
     }
 
+    // Validate both the active market and overrides for inactive wrappers.
+    expectedArm = getAddress(await usdcArm.getAddress());
     marketAbi = [
       "function arm() view returns (address)",
       "function collectRewards(address[] tokens) returns (uint256[] amounts)",
@@ -100,11 +100,21 @@ async function collectMorphoRewards({
   }
 
   const market = await ethers.getContractAt(marketAbi, marketAddress, signer);
-  if (
-    expectedArm !== undefined &&
-    getAddress(await market.arm()) !== expectedArm
-  ) {
-    throw new Error(`Market ${marketAddress} does not belong to the USDC ARM`);
+  if (expectedArm !== undefined) {
+    let marketArm;
+    try {
+      marketArm = getAddress(await market.arm());
+    } catch (error) {
+      throw new Error(
+        `Could not read arm() on USDC market ${marketAddress}. Pass --market <wrapper-address> to select a USDC Morpho Blue wrapper.`,
+        { cause: error },
+      );
+    }
+    if (marketArm !== expectedArm) {
+      throw new Error(
+        `Market ${marketAddress} does not belong to the USDC ARM`,
+      );
+    }
   }
   log(`About to collect rewards from the Morpho market at ${marketAddress}.`);
   const tx = await market.collectRewards(...args);
