@@ -9,8 +9,7 @@ const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "settleUSDCEthenaWithdraw",
-  description:
-    "Claim matured sUSDe cooldowns and authorize/submit Ethena RFQs for the USDC ARM",
+  description: "Settle and claim USDC ARM Ethena redemptions in FIFO order",
   chains: [1],
   params: (t) =>
     t
@@ -22,7 +21,7 @@ action({
       )
       .addOptionalParam(
         "maxRequests",
-        "Maximum settlement attempts per adapter, excluding executed requests.",
+        "Per adapter, cap settlement attempts and claims of already executed requests separately.",
         20,
         types.int,
       )

@@ -143,7 +143,9 @@ the action and reports the error. If discovery succeeds but finds unsupported
 bases, the action processes supported bases first, then fails with the list of
 bases it skipped. Settlement ignores registered Paxos bases during discovery.
 
-Run these as separate recurring Talos actions, in this order:
+The Talos seed defines a settlement run every ten minutes in UTC. Enable it
+in Talos after deploying the action. The separate claim action is available
+for catch-up.
 
 ```sh
 pnpm hardhat autoRequestUSDCWithdraw --network mainnet --bases USDE,SUSDE
@@ -158,12 +160,15 @@ pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
   `--min-amount` (default 100) and `--threshold-amount`
   (default 1000) are in base-token units; USDe/sUSDe amounts have 18 decimals and
   available USDC liquidity has 6. sUSDe selects its current cooldown mode on-chain.
-- **Settlement:** releases eligible sUSDe cooldowns, gets a USDC/USDe RFQ for each
-  whole request, validates its addresses, exact amount and live payout floor, confirms
-  `authorizeOrder`, then submits that exact order with EIP-1271 to Ethena's API.
-  `--max-requests` defaults to 20 settlement attempts per adapter per run.
-  Already-executed requests awaiting a claim do not count toward the limit.
-  `--order-ttl` defaults to 120 seconds and cannot exceed 900 seconds.
+- **Settlement:** claims the executed FIFO prefix without a minimum USDC
+  amount before requesting another RFQ. It only processes the current head,
+  releasing its sUSDe cooldown when ready, then validating and authorizing
+  the exact RFQ before submission to Ethena's API. It claims the head if
+  execution is confirmed on-chain during the run. Otherwise the next run
+  resumes at the head. A cooling, pending, or below-floor head holds later
+  requests. `--max-requests` separately limits settlement attempts and claims
+  of previously executed requests per adapter per run, with a default of 20
+  for each. `--order-ttl` defaults to 120 seconds and cannot exceed 900 seconds.
 - **Claim:** sums only whole executed requests in the contiguous FIFO prefix,
   then claims their shares through the ARM. For Ethena, `--min-amount` (default
   100) is the quoted USDC proceeds, including RFQ fees. `--max-requests` defaults
@@ -177,9 +182,10 @@ Settlement runs leave valid pending API orders alone and resubmit an unexpired
 order that the API has not received. They revoke expired, rejected, reverted,
 or below-floor authorizations before requesting a fresh RFQ and nonce. API timeouts or unexpected failures leave the authorization for the next
 run to reconcile. Only on-chain nonce consumption makes an order claimable.
-If settlement fails for one request, the action logs its base and request ID
-and continues through the rest of the batch and the other selected bases. It
-exits with an error after the run if any request or base failed.
+If settlement or claim fails, the action logs the base and head request ID
+and moves on to the other selected bases. It exits with an error after trying
+those bases. Claiming before progressing to the next RFQ shortens the time
+settled USDC sits in the adapter while the ARM values the pending entry.
 Recovery searches the last 10,000 blocks in chunks; increase `--lookback-blocks`
 if an authorization predates that window. `ETHENA_API_URL` can override the
 default `https://public.api.ethena.fi` endpoint.

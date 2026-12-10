@@ -205,25 +205,42 @@ const settleRequest = async (ctx, id) => {
 
 const settlePendingRequests = async (ctx, { maxRequests } = {}) => {
   const limit = positiveInteger(maxRequests ?? 20, "maxRequests", 1000);
-  const start = await ctx.adapter.nextPendingIndex();
   const total = await ctx.adapter.totalRequests();
-  const failures = [];
+  let id = await ctx.adapter.nextPendingIndex();
   let attempts = 0;
-  for (let id = start; id < total && attempts < limit; id++) {
-    try {
-      if (!(await settleRequest(ctx, id))) continue;
-    } catch (error) {
-      const message = `Ethena ${ctx.baseSymbol} request ${id}: ${error?.message ?? String(error)}`;
-      ctx.logError(message);
-      failures.push(new Error(message, { cause: error }));
+  let remainingClaims = limit;
+
+  try {
+    while (id < total) {
+      if (await ctx.adapter.orderExecuted(id)) {
+        // Clear any settled orders left by earlier runs before submitting another RFQ.
+        if (remainingClaims === 0) return;
+        const claimed = await claimReadyRequests(ctx, {
+          minAmount: 0,
+          maxRequests: remainingClaims,
+        });
+        if (claimed === 0) return;
+        remainingClaims -= claimed;
+      } else {
+        if (attempts === limit) return;
+        await settleRequest(ctx, id);
+        attempts++;
+
+        // Submitted orders may settle asynchronously. The next run starts at the same head.
+        if (!(await ctx.adapter.orderExecuted(id))) return;
+        if (!(await claimReadyRequests(ctx, { minAmount: 0, maxRequests: 1 })))
+          return;
+      }
+
+      const next = await ctx.adapter.nextPendingIndex();
+      if (next <= id) return;
+      id = next;
     }
-    attempts++;
+  } catch (error) {
+    const message = `Ethena ${ctx.baseSymbol} request ${id}: ${error?.message ?? String(error)}`;
+    ctx.logError(message);
+    throw new Error(message, { cause: error });
   }
-  if (failures.length > 0)
-    throw new AggregateError(
-      failures,
-      `Ethena ${ctx.baseSymbol} settlement failed for ${failures.length} request(s)`,
-    );
 };
 
 const settleEthenaUSDCWithdrawals = async (options) =>
@@ -242,6 +259,7 @@ const claimReadyRequests = async (
   const total = await ctx.adapter.totalRequests(blockTag);
   let shares = 0n;
   let received = 0n;
+  let claimed = 0;
   for (let id = start; id < total && id < start + BigInt(limit); id++) {
     if (!(await ctx.adapter.orderExecuted(id, blockTag))) break;
     const request = await ctx.adapter.requests(id, blockTag);
@@ -249,17 +267,19 @@ const claimReadyRequests = async (
       throw new Error(`Missing Ethena FIFO request ${id}`);
     shares += request.shares;
     received += request.usdcAmount;
+    claimed++;
   }
   if (shares === 0n || received < minimum) {
     ctx.log(
       `Only ${formatUnits(received, 6)} USDC claimable in the Ethena FIFO prefix`,
     );
-    return;
+    return 0;
   }
   await ctx.confirm(
     await ctx.arm.claimBaseAssetRedeem(ctx.baseAddress, shares),
     "claimBaseAssetRedeem",
   );
+  return claimed;
 };
 
 const claimEthenaUSDCWithdrawals = async (options) =>
