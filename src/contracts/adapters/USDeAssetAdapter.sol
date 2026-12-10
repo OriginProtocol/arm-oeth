@@ -33,9 +33,11 @@ contract USDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     /// @param shares Maximum amount to use in 18-decimal USDe units. 1e18 = 1 USDe.
     function requestRedeem(uint256 shares) external onlyARM returns (uint256, uint256) {
         require(shares > 0, "Adapter: zero shares");
+
         if (shares > MAX_USDE_PER_REQUEST) shares = MAX_USDE_PER_REQUEST;
         uint256 amount = _roundRFQAmount(shares);
         usde.safeTransferFrom(arm, address(this), amount);
+
         return _queue(amount, amount, address(0));
     }
 }

@@ -13,6 +13,7 @@ import {AbstractEthenaUSDCAssetAdapter} from "./AbstractEthenaUSDCAssetAdapter.s
 contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     using SafeERC20 for IERC20;
 
+    /// @notice Ethena's staked USDe vault used for immediate withdrawals and native cooldowns. 1e18 = 1 sUSDe.
     IStakedUSDe public immutable susde;
     // Preserve the storage slot formerly used for cooldown remainders.
     uint256 private _deprecatedUnstakeRemainders;
@@ -51,23 +52,28 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     /// @param shares Maximum amount to burn in 18-decimal sUSDe shares. 1e18 = 1 sUSDe.
     function requestRedeem(uint256 shares) external onlyARM returns (uint256, uint256) {
         require(shares > 0, "Adapter: zero shares");
+
         uint256 maxShares = susde.convertToShares(MAX_USDE_PER_REQUEST);
         if (shares > maxShares) shares = maxShares;
         uint256 rounded = _roundRFQAmount(susde.previewRedeem(shares));
         require(rounded >= USDE_SCALE, "Adapter: amount too small");
+
         if (susde.cooldownDuration() == 0) {
             uint256 sharesBurned = susde.withdraw(rounded, address(this), arm);
             require(sharesBurned <= shares, "Adapter: too many shares burned");
+
             return _queue(sharesBurned, rounded, address(0));
         }
 
         uint256 sharesToBurn = susde.previewWithdraw(rounded);
         require(sharesToBurn <= shares, "Adapter: too many shares required");
+
         // Each request has an isolated cooldown: later requests cannot reset earlier withdrawal times.
         EthenaUnstaker unstaker = EthenaUnstaker(Clones.clone(unstakerImplementation));
         IERC20(address(susde)).safeTransferFrom(arm, address(unstaker), sharesToBurn);
         uint256 cooledShares = unstaker.requestUnstakeAssets(rounded);
         require(cooledShares == sharesToBurn, "Adapter: cooldown shares mismatch");
+
         return _queue(cooledShares, rounded, address(unstaker));
     }
 
@@ -89,6 +95,7 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     function _claimUnstake(Request storage request) internal {
         address unstaker = request.unstaker;
         require(unstaker != address(0), "Adapter: no cooldown");
+
         request.unstaker = address(0);
         uint256 beforeBalance = usde.balanceOf(address(this));
         EthenaUnstaker(unstaker).claimUnstake();
