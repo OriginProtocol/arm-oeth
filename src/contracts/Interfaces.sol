@@ -31,8 +31,6 @@ interface ILiquidityProviderARM is IERC20 {
 }
 
 interface IARMBaseAssets {
-    function getBaseAssets() external view returns (address[] memory);
-
     function baseAssetConfigs(address asset)
         external
         view

@@ -160,38 +160,23 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         vm.stopPrank();
     }
 
-    function test_UnwindSUSDeReturnsUnderlyingAfterCooldown() public {
-        uint256 shares = 80e18 + 1e11;
-        susde.mint(address(arm), shares);
-        uint256 rounded = 100e18;
-        arm.requestBaseAssetRedeem(address(susde), shares);
-        address operator = makeAddr("ARM operator");
-        arm.setOperator(operator);
-        uint256 command = susdeAdapter.encodeUnwindClaim(0, bytes32(0));
-
-        vm.prank(operator);
-        vm.expectRevert("MockSUSDe: invalid cooldown");
-        arm.claimBaseAssetRedeem(address(susde), command);
-        assertEq(susdeAdapter.nextPendingIndex(), 0);
-        assertEq(usde.balanceOf(address(arm)), 0);
+    function test_SUSDe_NativeCooldownClaimsUSDeIntoAdapterAndUSDCIntoARM() public {
+        susde.mint(address(arm), 80e18);
+        arm.requestBaseAssetRedeem(address(susde), 80e18);
 
         vm.warp(block.timestamp + 7 days);
-        address[] memory registered = new address[](1);
-        registered[0] = address(susde);
-        vm.mockCall(address(arm), abi.encodeWithSignature("getBaseAssets()"), abi.encode(registered));
-        vm.prank(operator);
-        vm.expectRevert("Adapter: USDe not registered");
-        arm.claimBaseAssetRedeem(address(susde), command);
-        vm.clearMockedCalls();
+        susdeAdapter.claimUnstake(0);
+        assertEq(usde.balanceOf(address(susdeAdapter)), 100e18);
+        assertEq(usde.balanceOf(address(arm)), 0);
 
-        vm.prank(operator);
-        arm.claimBaseAssetRedeem(address(susde), command);
-        assertEq(usde.balanceOf(address(arm)), rounded);
-        assertEq(susde.balanceOf(address(arm)), shares - susde.previewWithdraw(rounded));
-        assertEq(usde.balanceOf(address(susdeAdapter)), 0);
+        vm.expectRevert("Adapter: order not executed");
+        arm.claimBaseAssetRedeem(address(susde), 80e18);
+
+        _settle(susdeAdapter, 0, 100e18, 99.9e6);
+        (,, uint256 received) = arm.claimBaseAssetRedeem(address(susde), 80e18);
+        assertEq(received, 99.9e6);
+        assertEq(usde.balanceOf(address(arm)), 0);
         assertEq(susdeAdapter.nextPendingIndex(), 1);
-        (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(address(susde));
-        assertEq(pending, 0);
     }
 
     function test_USDe_RequestSettleClaim_AtCrossPricePreservesNAV() public {

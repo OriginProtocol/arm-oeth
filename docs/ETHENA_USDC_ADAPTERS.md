@@ -63,17 +63,17 @@ USDC. If the Safe raises a cross price after Ethena has executed the order,
 the claim remains available and any difference from the new pending valuation
 flows through NAV.
 
-If a quote is below the floor, wait for a better quote or unwind the FIFO
-head. If an authorization expires, is rejected, or falls below a raised
-floor, call `cancelOrder(requestId, expectedOrderHash)` before authorizing
-a replacement with a fresh nonce and RFQ ID. Cancellation revokes the old
-EIP-1271 hash. The supplied hash must match the request's current authorization
+If a quote is below the floor, wait for a better quote. A USDe request at
+the FIFO head can also be unwound. If an authorization expires, is rejected,
+or falls below a raised floor, call `cancelOrder(requestId, expectedOrderHash)`
+before authorizing a replacement with a fresh nonce and RFQ ID. Cancellation
+revokes the old EIP-1271 hash. The supplied hash must match the request's current authorization
 at transaction execution, so a delayed cancellation cannot revoke a replacement
 order. An executed order cannot be cancelled, and unexpected failures
 from the minting contract's nonce reader propagate instead of being treated as
 successful settlement. Donated USDC cannot make an unexecuted order claimable.
 
-If the FIFO head remains unquotable, the ARM operator or owner can manually run
+If the USDe FIFO head remains unquotable, the ARM operator or owner can manually run
 `unwindUSDCEthenaWithdraw --network mainnet --base USDE --request-id <id> --order-hash <hash>`.
 Use the adapter's `nextPendingIndex()` and the order hash in `requests(id)`, or
 the zero hash if there is no authorization. The adapter checks both values,
@@ -81,16 +81,18 @@ revokes any unexecuted authorization, returns the request's USDe only to the
 ARM, and advances the queue. The task encodes the expected request ID and order
 hash for the existing ARM claim entry point. The adapter reports the original
 pending valuation and zero USDC received, and the ARM clears that valuation in
-the same transaction. For sUSDe, a pending cooldown must be claimable and can be
-released during the unwind. USDe must be registered on the ARM for the returned
-balance to be valued. An sUSDe unwind can change NAV when USDe and sUSDe have
-different cross prices. Executed orders remain claimable through normal settlement.
+the same transaction. USDe must remain registered to this adapter for unwind.
+Executed orders remain claimable through normal settlement.
+
+For sUSDe, a cooldown claim releases USDe into the adapter for RFQ settlement.
+The ARM receives only USDC from this adapter. An sUSDe request stays queued
+until Ethena settles a quote that meets the sUSDe cross-price floor.
 
 ## Deployment and activation
 
-`045_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies with unwind
-support bound to the existing USDC ARM. Their owner is
-the current USDC ARM owner, and their operator is Talos. The script's `_fork()`
+`045_DeployUSDCEthenaAdaptersScript` deploys new adapter proxies bound to the
+existing USDC ARM. Their owner is the current USDC ARM owner, and their
+operator is Talos. The script's `_fork()`
 path rehearses the owner's registration transactions with an initial cross
 price of `0.999` and both swap limits at zero for each base. On mainnet the ARM
 owner submits the registration transactions before activation. The owner can
@@ -191,7 +193,7 @@ USDe, sUSDe and Ethena mint/redeem contracts. It impersonates the Ethena admin t
 whitelist the new test adapters and assign a test relayer, and tests USDe,
 zero-day sUSDe, and native-cooldown sUSDe settlement. It also checks that a raised
 cross price invalidates an unexecuted quote, an executed order stays claimable,
-and sUSDe unwind works with unequal cross prices. It does not call the live API
+USDe head unwind still works, and sUSDe requests reject unwind and settle in USDC. It does not call the live API
 or submit live orders.
 
 The USDC Ethena smoke suite runs the full deployment manager on a mainnet fork

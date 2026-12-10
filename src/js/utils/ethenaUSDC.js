@@ -19,7 +19,6 @@ const ADAPTER_ABI = [
   "function orderExecuted(uint256) view returns (bool)",
   "function claimUnstake(uint256)",
   "function cancelOrder(uint256 requestId,bytes32 expectedOrderHash)",
-  "function encodeUnwindClaim(uint256 expectedRequestId,bytes32 expectedOrderHash) view returns (uint256)",
   `function authorizeOrder(uint256 requestId,${ORDER} order)`,
   "event OrderAuthorized(uint256 indexed requestId,bytes32 indexed orderHash,uint128 nonce,uint128 usdcAmount,uint120 expiry,string orderId)",
 ];

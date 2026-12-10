@@ -3,20 +3,19 @@ import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
 import { mainnet } from "../../utils/addresses";
-import { ADAPTER_ABI } from "../../utils/ethenaUSDC";
 import { logTxDetails } from "../../utils/txLogger";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "unwindUSDCEthenaWithdraw",
   description:
-    "Return USDe from an unexecuted Ethena FIFO head to the USDC ARM",
+    "Unwind the USDe adapter’s unexecuted FIFO head back to the USDC ARM",
   chains: [1],
   params: (t) =>
     t
       .addParam(
         "base",
-        "Ethena base on the USDC ARM: USDE or SUSDE",
+        "Ethena base on the USDC ARM (USDE)",
         undefined,
         types.string,
       )
@@ -33,23 +32,29 @@ action({
         types.string,
       ),
   run: async ({ signer, args }) => {
-    const base = args.base.toUpperCase();
-    if (base !== "USDE" && base !== "SUSDE")
-      throw new Error("--base must be USDE or SUSDE");
+    if (args.base.toUpperCase() !== "USDE")
+      throw new Error("--base must be USDE. sUSDe requests settle in USDC.");
     if (!ethers.isHexString(args.orderHash, 32))
       throw new Error("--order-hash must be a 32-byte hash");
 
-    const baseAddress = base === "USDE" ? mainnet.USDe : mainnet.sUSDe;
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
-    const { adapter: adapterAddress } = await arm.baseAssetConfigs(baseAddress);
+    const { adapter: adapterAddress } = await arm.baseAssetConfigs(
+      mainnet.USDe,
+    );
     if (adapterAddress === ethers.ZeroAddress)
-      throw new Error(`${base} is not registered on the USDC ARM`);
-    const adapter = new ethers.Contract(adapterAddress, ADAPTER_ABI, signer);
+      throw new Error("USDE is not registered on the USDC ARM");
+    const adapter = new ethers.Contract(
+      adapterAddress,
+      [
+        "function encodeUnwindClaim(uint256 expectedRequestId, bytes32 expectedOrderHash) view returns (uint256)",
+      ],
+      signer,
+    );
     const command = await adapter.encodeUnwindClaim(
       ethers.getUint(args.requestId),
       args.orderHash,
     );
-    const tx = await arm.claimBaseAssetRedeem(baseAddress, command);
+    const tx = await arm.claimBaseAssetRedeem(mainnet.USDe, command);
     await logTxDetails(tx, "unwindUSDCEthenaWithdraw");
   },
 });

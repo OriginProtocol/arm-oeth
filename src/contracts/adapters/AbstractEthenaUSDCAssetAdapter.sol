@@ -17,7 +17,6 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
     uint256 internal constant USDE_SCALE = 1e12;
     uint256 private constant PRICE_SCALE = 1e36;
-    uint256 private constant UNWIND_CLAIM_FLAG = 1 << 255;
     /// @notice Maximum underlying per redemption request. 10_000_000e18 = 10 million USDe.
     uint256 public constant MAX_USDE_PER_REQUEST = 10_000_000e18;
     /// @notice USDC ARM proxy that queues redemptions and receives settlement proceeds.
@@ -87,7 +86,6 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     }
 
     event RedeemRequested(uint256 indexed requestId, uint256 shares, uint256 assetsExpected);
-    event RedeemUnwound(uint256 indexed requestId, uint256 usdeAmount, uint256 assetsExpected);
     event OrderAuthorized(
         uint256 indexed requestId,
         bytes32 indexed orderHash,
@@ -208,16 +206,30 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     }
 
     /// @notice Claim exact whole FIFO requests after Ethena has burned USDe and settled USDC.
-    /// @dev A value from encodeUnwindClaim uses the same ARM claim accounting to unwind an unexecuted head.
-    /// @param shares Total base amount to claim in 18-decimal units, or an encoded unwind command.
+    /// @param shares Total base amount to claim in 18-decimal units.
+    /// @return sharesClaimed Base amount cleared in 18-decimal units.
+    /// @return assetsExpected Gross pending amount cleared in 6-decimal USDC units.
+    /// @return assetsReceived USDC sent to the ARM in 6-decimal units. 1e6 = 1 USDC.
     function redeem(uint256 shares)
         external
+        virtual
         onlyARM
+        returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
+    {
+        return _claimUSDC(shares);
+    }
+
+    /// @dev Clear the settled FIFO prefix matching the requested amount and pay the ARM the quoted USDC.
+    /// @param shares Total base amount to claim in 18-decimal units.
+    /// @return sharesClaimed Base amount cleared in 18-decimal units.
+    /// @return assetsExpected Gross pending amount cleared in 6-decimal USDC units.
+    /// @return assetsReceived USDC sent to the ARM in 6-decimal units. 1e6 = 1 USDC.
+    function _claimUSDC(uint256 shares)
+        internal
         returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
     {
         require(shares > 0, "Adapter: zero shares");
 
-        if ((shares & UNWIND_CLAIM_FLAG) != 0) return _unwindHead(shares);
         uint256 cursor = nextPendingIndex;
         while (cursor < totalRequests && sharesClaimed < shares) {
             Request storage request = requests[cursor];
@@ -235,60 +247,6 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
         nextPendingIndex = cursor;
         usdc.safeTransfer(arm, assetsReceived);
-    }
-
-    /// @notice Encode an unwind command for the shares argument of ARM.claimBaseAssetRedeem.
-    /// @param expectedRequestId FIFO head observed by the operator.
-    /// @param expectedOrderHash Current authorization hash, or zero if no order is authorized.
-    function encodeUnwindClaim(uint256 expectedRequestId, bytes32 expectedOrderHash) public view returns (uint256) {
-        return UNWIND_CLAIM_FLAG | uint256(keccak256(abi.encode(address(this), expectedRequestId, expectedOrderHash)));
-    }
-
-    /// @dev Unwind the current FIFO head, return its USDe to the ARM, and advance the queue.
-    /// @param command Value from encodeUnwindClaim binding the expected FIFO head and order hash.
-    /// @return sharesClaimed Base amount removed from the queue in 18-decimal units.
-    /// @return assetsExpected Gross pending amount cleared by the ARM in 6-decimal USDC units.
-    /// @return assetsReceived USDC received, always zero because the unwind returns USDe.
-    function _unwindHead(uint256 command)
-        internal
-        returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
-    {
-        uint256 id = nextPendingIndex;
-        require(id < totalRequests, "Adapter: no FIFO head");
-
-        Request storage request = requests[id];
-        require(command == encodeUnwindClaim(id, request.orderHash), "Adapter: head or order changed");
-
-        _requireRegisteredUSDe();
-        if (request.orderHash != bytes32(0)) _revokeOrder(id, request);
-        _prepareUnwind(id, request);
-
-        sharesClaimed = request.shares;
-        assetsExpected = request.assetsExpected;
-        uint256 amountReturned = request.usdeAmount;
-        delete requests[id];
-        nextPendingIndex = id + 1;
-        usde.safeTransfer(arm, amountReturned);
-
-        emit RedeemUnwound(id, amountReturned, assetsExpected);
-
-        return (sharesClaimed, assetsExpected, 0);
-    }
-
-    /// @dev Require USDe to be registered as a base asset so the ARM values the returned balance.
-    function _requireRegisteredUSDe() internal view {
-        address[] memory bases = IARMBaseAssets(arm).getBaseAssets();
-        for (uint256 i; i < bases.length; ++i) {
-            if (bases[i] == address(usde)) return;
-        }
-        revert("Adapter: USDe not registered");
-    }
-
-    /// @dev Require the request's underlying USDe to be available before unwind.
-    ///      The first argument gives overrides the FIFO request ID.
-    /// @param request Pending redemption at the head of the queue.
-    function _prepareUnwind(uint256, Request storage request) internal virtual {
-        require(request.unstaker == address(0), "Adapter: request not ready");
     }
 
     /// @notice Current minimum net payout in USDC units. At 0.999, 1 million USDe requires 999,000 USDC.

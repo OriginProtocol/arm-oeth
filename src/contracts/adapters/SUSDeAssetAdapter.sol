@@ -78,21 +78,10 @@ contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
     }
 
     /// @notice Release a native cooldown to this adapter after maturity or when Ethena disables cooldowns.
+    /// @dev The released USDe stays in this adapter for RFQ settlement. ARM claims pay USDC.
     /// @param requestId Queued sUSDe redemption whose native cooldown is ready to claim.
     function claimUnstake(uint256 requestId) external onlyOperatorOrOwner {
-        _claimUnstake(requests[requestId]);
-    }
-
-    /// @dev Claim any pending native cooldown before returning the request's USDe to the ARM.
-    /// @param request Pending sUSDe redemption at the head of the queue.
-    function _prepareUnwind(uint256, Request storage request) internal override {
-        if (request.unstaker != address(0)) _claimUnstake(request);
-    }
-
-    /// @dev Claim matured USDe from the clone and require the amount received to match the queued amount.
-    ///      Ethena also lets the clone claim immediately when cooldowns are disabled.
-    /// @param request Stored redemption with an active native cooldown.
-    function _claimUnstake(Request storage request) internal {
+        Request storage request = requests[requestId];
         address unstaker = request.unstaker;
         require(unstaker != address(0), "Adapter: no cooldown");
 

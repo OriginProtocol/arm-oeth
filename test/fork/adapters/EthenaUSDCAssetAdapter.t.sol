@@ -122,8 +122,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         (MultiAssetARM arm, Resolver resolver,) = _deployARMAdapters();
         assertEq(Proxy(payable(address(arm))).implementation(), existingImplementation);
         address operator = arm.operator();
-        AbstractEthenaUSDCAssetAdapter adapter =
-            AbstractEthenaUSDCAssetAdapter(resolver.resolve("USDC_ARM_USDE_ADAPTER"));
+        USDeAssetAdapter adapter = USDeAssetAdapter(resolver.resolve("USDC_ARM_USDE_ADAPTER"));
         uint256 command = adapter.encodeUnwindClaim(0, bytes32(0));
         deal(Mainnet.USDE, address(arm), 1_000e18);
         vm.startPrank(operator);
@@ -313,38 +312,42 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         return (shares, rounded);
     }
 
-    function test_SUSDe_NativeCooldown_UnwindReturnsExactUSDe() public {
-        (MultiAssetARM arm, Resolver resolver,) = _deployARMAdapters();
-        SUSDeAssetAdapter adapter = SUSDeAssetAdapter(resolver.resolve("USDC_ARM_SUSDE_ADAPTER"));
-        vm.prank(IEthenaAdmin(Mainnet.SUSDE).owner());
-        IEthenaAdmin(Mainnet.SUSDE).setCooldownDuration(1 days);
-        vm.prank(arm.owner());
-        arm.setCrossPrice(Mainnet.USDE, 1e36);
-        deal(Mainnet.SUSDE, address(arm), 100e18);
+    function test_SUSDe_ZeroDay_RejectsUnwindWithUnequalCrossPrices() public {
+        _testSUSDeRejectsUnwind(1);
+    }
 
-        vm.prank(arm.operator());
-        (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(Mainnet.SUSDE, 100e18);
-        (,, uint256 amount, address unstaker,,,) = adapter.requests(0);
-        assertEq(IStakedUSDe(Mainnet.SUSDE).cooldowns(unstaker).underlyingAmount, amount);
-        assertLt(shares, 100e18);
+    function test_SUSDe_NativeCooldown_RejectsUnwindWithUnequalCrossPrices() public {
+        _testSUSDeRejectsUnwind(2);
+    }
 
-        IERC20 usde = IERC20(Mainnet.USDE);
-        uint256 beforeUSDe = usde.balanceOf(address(arm));
-        vm.warp(block.timestamp + 1 days);
-        uint256 beforeAssets = arm.totalAssets();
-        {
-            uint256 command = adapter.encodeUnwindClaim(0, bytes32(0));
-            vm.prank(arm.operator());
-            (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived) =
-                arm.claimBaseAssetRedeem(Mainnet.SUSDE, command);
-            assertEq(sharesClaimed, shares);
-            assertEq(assetsExpected, expected);
-            assertEq(assetsReceived, 0);
-        }
-        assertEq(usde.balanceOf(address(arm)), beforeUSDe + amount);
-        assertEq(usde.balanceOf(address(adapter)), 0);
-        assertEq(arm.totalAssets(), beforeAssets + expected - expected * 999 / 1_000);
-        assertEq(IERC20(Mainnet.SUSDE).balanceOf(address(arm)), 100e18 - shares);
+    function _testSUSDeRejectsUnwind(uint256 mode) internal {
+        ARMFlow memory flow = _prepareARMFlow(mode, 1);
+        vm.prank(flow.arm.owner());
+        flow.arm.setCrossPrice(Mainnet.USDE, 1e36);
+        IEthenaMinting.Order memory order = _authorize(flow, 0, 1);
+        bytes32 orderHash = minting.hashOrder(order);
+        uint256 expected = order.usde_amount / 1e12;
+        assertEq(_pending(flow), expected);
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(flow.adapter)), order.usde_amount);
+
+        // Use the command format that the previous sUSDe implementation accepted.
+        uint256 command =
+            (uint256(1) << 255) | uint256(keccak256(abi.encode(address(flow.adapter), uint256(0), orderHash)));
+        uint256 beforeAssets = flow.arm.totalAssets();
+        uint256 beforeUSDe = IERC20(Mainnet.USDE).balanceOf(address(flow.arm));
+        vm.prank(flow.arm.operator());
+        vm.expectRevert("Adapter: order not executed");
+        flow.arm.claimBaseAssetRedeem(Mainnet.SUSDE, command);
+        assertEq(flow.arm.totalAssets(), beforeAssets);
+        assertEq(_pending(flow), expected);
+        assertEq(flow.adapter.nextPendingIndex(), 0);
+        assertTrue(flow.adapter.approvedOrders(orderHash));
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(flow.adapter)), order.usde_amount);
+
+        _execute(order);
+        _claimAndCheck(flow, _requestedShares(flow, 0), expected, order.collateral_amount);
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(flow.arm)), beforeUSDe);
+        assertEq(_pending(flow), 0);
     }
 
     function test_USDe_FullARMFlow_RespectsCrossPrice() public {
