@@ -84,9 +84,9 @@ const fixture = ({
     nextPendingIndex: async () => BigInt(nextPendingIndex),
     totalRequests: async () => BigInt(requests.length),
     orderExecuted: async (id) => executed.has(Number(id)),
-    claimUnstake: async (id) => {
-      requests[Number(id)].unstaker = ZeroAddress;
-      return tx("claimUnstake");
+    isClaimable: async (id, { blockTag }) => {
+      assert.equal(blockTag, 100);
+      return requests[Number(id)].unstaker === ZeroAddress || timestamp >= 2000;
     },
     cancelOrder: async (id, expectedOrderHash) => {
       if (requests[Number(id)].orderHash !== expectedOrderHash)
@@ -132,15 +132,16 @@ const fixture = ({
       hashOrder: async (order) => hashOrder(order),
       verifyNonce: async () => [0n, 0n, 0n],
     },
-    susde: {
-      cooldownDuration: async () => 1000n,
-      cooldowns: async () => ({ cooldownEnd: 2000n }),
-    },
     arm: {
       claimBaseAssetRedeem: async (base, shares) => {
         let next = nextPendingIndex;
         let remaining = shares;
-        while (remaining > 0n && executed.has(next)) {
+        while (
+          remaining > 0n &&
+          (ctx.baseSymbol === "SUSDE"
+            ? await adapter.isClaimable(BigInt(next), { blockTag: 100 })
+            : executed.has(next))
+        ) {
           remaining -= requests[next].shares;
           next++;
         }
@@ -562,10 +563,9 @@ test("a floor increase after authorization prevents API submission", async () =>
   );
 });
 
-test("ready USDe or zero-day sUSDe requests confirm authorization before API submission", async () => {
+test("USDe requests confirm authorization before API submission", async () => {
   const { ctx, calls } = fixture();
   await settleRequest(ctx, 0n);
-  assert.equal(calls.includes("claimUnstake"), false);
   assert(
     calls.indexOf("confirmed:authorizeOrder") <
       calls.findIndex((call) => call.submitted),
@@ -631,11 +631,10 @@ test("settlement can quote the next head after same-run execution and confirmed 
   );
 });
 
-test("settlement stops at a head that is cooling down, below the floor or pending", async () => {
-  for (const condition of ["cooling down", "below the floor", "pending"]) {
+test("settlement stops at a USDe head that is below the floor or pending", async () => {
+  for (const condition of ["below the floor", "pending"]) {
     const { ctx, calls, requests, setMinimumPayout, setStatus } = fixture();
     requests.push(request());
-    if (condition === "cooling down") requests[0].unstaker = unstaker;
     if (condition === "below the floor") setMinimumPayout(99_900_001n);
     if (condition === "pending") {
       await settleRequest(ctx, 0n);
@@ -705,6 +704,7 @@ test("settlement stops at a failed head and continues on other bases", async () 
     throw quoteError;
   };
   const requestErrors = [];
+  susde.ctx.baseSymbol = "SUSDE";
   const contexts = { USDE: usde.ctx, SUSDE: susde.ctx };
 
   await assert.rejects(
@@ -738,7 +738,11 @@ test("settlement stops at a failed head and continues on other bases", async () 
   assert.equal(usde.requests[1].orderHash, ZeroHash);
   assert.equal(usde.requests[2].orderHash, ZeroHash);
   assert.equal(usde.calls.filter((call) => call.submitted).length, 0);
-  assert.equal(susde.calls.filter((call) => call.submitted).length, 1);
+  assert.equal(
+    susde.calls.filter((call) => call.submitted || call.quote).length,
+    0,
+  );
+  assert.equal(await susde.ctx.adapter.nextPendingIndex(), 1n);
 });
 
 test("the base runner stops at the first error unless continuation is enabled", async () => {
@@ -759,33 +763,23 @@ test("the base runner stops at the first error unless continuation is enabled", 
   assert.deepEqual(visited, ["USDE"]);
 });
 
-test("native sUSDe waits for maturity, then confirms unstaking before requesting a quote", async () => {
+test("sUSDe readiness holds the FIFO head and never calls the RFQ API", async () => {
   const { ctx, calls, requests, setTime } = fixture();
+  ctx.baseSymbol = "SUSDE";
   requests[0].unstaker = unstaker;
-  await settleRequest(ctx, 0n);
+  requests.push(request());
+  delete ctx.api;
+
+  await settlePendingRequests(ctx);
+  assert.equal(await ctx.adapter.nextPendingIndex(), 0n);
   assert.deepEqual(calls, []);
+
   setTime(2000);
-  await settleRequest(ctx, 0n);
-  assert(
-    calls.indexOf("confirmed:claimUnstake") <
-      calls.findIndex((call) => call.quote),
-  );
-});
-
-test("an existing native sUSDe request settles early when Ethena disables cooldowns", async () => {
-  const { ctx, calls, requests } = fixture();
-  requests[0].unstaker = unstaker;
-  await settleRequest(ctx, 0n);
-  assert.deepEqual(calls, []);
-
-  ctx.susde.cooldownDuration = async ({ blockTag }) => {
-    assert.equal(blockTag, 100);
-    return 0n;
-  };
-  await settleRequest(ctx, 0n);
-  assert.equal(requests[0].unstaker, ZeroAddress);
-  assert(calls.includes("confirmed:claimUnstake"));
-  assert(calls.some((call) => call.submitted));
+  await settlePendingRequests(ctx, { maxRequests: 1 });
+  assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
+  await claimReadyRequests(ctx, { minAmount: 1000 });
+  assert.equal(await ctx.adapter.nextPendingIndex(), 2n);
+  assert.equal(calls.filter((call) => call.claim).length, 2);
 });
 
 test("an executed order is skipped without API calls or new authorization", async () => {
@@ -885,15 +879,20 @@ test("missing authorization history and upstream status failures preserve the ac
   assert.deepEqual(calls, []);
 });
 
-test("failed cooldown claim stops before RFQ authorization", async () => {
-  const { ctx, requests, calls, setTime } = fixture();
-  requests[0].unstaker = unstaker;
-  setTime(2000);
-  ctx.adapter.claimUnstake = async () => {
+test("a failed sUSDe claim can be retried through the ARM", async () => {
+  const { ctx, calls } = fixture();
+  ctx.baseSymbol = "SUSDE";
+  delete ctx.api;
+  const claim = ctx.arm.claimBaseAssetRedeem;
+  ctx.arm.claimBaseAssetRedeem = async () => {
     throw new Error("unstake reverted");
   };
-  await assert.rejects(settleRequest(ctx, 0n), /unstake reverted/);
+  await assert.rejects(settlePendingRequests(ctx), /unstake reverted/);
   assert.deepEqual(calls, []);
+  assert.equal(await ctx.adapter.nextPendingIndex(), 0n);
+  ctx.arm.claimBaseAssetRedeem = claim;
+  await settlePendingRequests(ctx);
+  assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
 });
 
 test("failed authorization confirmation never submits the RFQ to Ethena", async () => {

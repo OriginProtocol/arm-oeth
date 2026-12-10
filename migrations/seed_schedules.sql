@@ -26,13 +26,20 @@ WHERE product = 'arm-oeth'
     'mainnet_pause_usdc'
   );
 
+-- Opt the default existing USDC request schedule into registered-base discovery.
+UPDATE schedules
+SET command = 'cd /app && pnpm hardhat autoRequestUSDCWithdraw --network mainnet --bases all'
+WHERE product = 'arm-oeth'
+  AND name = 'mainnet_auto_request_usdc_withdraw'
+  AND command = 'cd /app && pnpm hardhat autoRequestUSDCWithdraw --network mainnet';
+
 INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, note) VALUES
 ('arm-oeth', 'healthcheck',                          'cd /app && pnpm hardhat healthcheck',                                       '*/5 * * * *',           'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_lido_withdraw',   'cd /app && pnpm hardhat autoRequestLidoWithdraw --network mainnet',         '29,58 12-23,0-8 * * *', 'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_lido_withdraw',     'cd /app && pnpm hardhat autoClaimLidoWithdraw --network mainnet',           '32 0,12 * * *',         'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_ethena_withdraw', 'cd /app && pnpm hardhat autoRequestEthenaWithdraw --network mainnet',       '12 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_ethena_withdraw',   'cd /app && pnpm hardhat autoClaimEthenaWithdraw --network mainnet',         '40 * * * *',            'UTC', false, NULL),
-('arm-oeth', 'mainnet_auto_request_usdc_withdraw',   'cd /app && pnpm hardhat autoRequestUSDCWithdraw --network mainnet',         '14 * * * *',            'UTC', false, NULL),
+('arm-oeth', 'mainnet_auto_request_usdc_withdraw',   'cd /app && pnpm hardhat autoRequestUSDCWithdraw --network mainnet --bases all',         '14 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_settle_usdc_ethena_withdraw', 'cd /app && pnpm hardhat settleUSDCEthenaWithdraw --network mainnet',        '*/10 * * * *',          'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_usdc_withdraw',     'cd /app && pnpm hardhat autoClaimUSDCWithdraw --network mainnet',           '44 * * * *',            'UTC', false, NULL),
 ('arm-oeth', 'mainnet_collect_lido_fees',            'cd /app && pnpm hardhat collectLidoFees --network mainnet',                 '30 12 * * *',           'UTC', false, NULL),

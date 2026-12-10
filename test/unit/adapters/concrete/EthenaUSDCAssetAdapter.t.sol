@@ -10,7 +10,6 @@ import {Proxy} from "contracts/Proxy.sol";
 import {OwnableOperable} from "contracts/OwnableOperable.sol";
 import {USDeAssetAdapter} from "contracts/adapters/USDeAssetAdapter.sol";
 import {SUSDeAssetAdapter} from "contracts/adapters/SUSDeAssetAdapter.sol";
-import {AbstractEthenaUSDCAssetAdapter} from "contracts/adapters/AbstractEthenaUSDCAssetAdapter.sol";
 import {MockStakedUSDe} from "../mocks/MockStakedUSDe.sol";
 import {MockEthenaMinting} from "../mocks/MockEthenaMinting.sol";
 
@@ -59,29 +58,22 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
             _proxy(address(new USDeAssetAdapter(address(arm), address(usde), address(usdc), address(minting))))
         );
         susdeAdapter = SUSDeAssetAdapter(
-            _proxy(
-                address(
-                    new SUSDeAssetAdapter(address(arm), address(usde), address(usdc), address(minting), address(susde))
-                )
-            )
+            _proxy(address(new SUSDeAssetAdapter(address(arm), address(usde), address(usdc), address(susde))))
         );
         arm.addBaseAsset(address(usde), address(usdeAdapter), 0.998e36, 1e36, 1_000_000e6, 1_000_000e18, 0.999e36, true);
         arm.addBaseAsset(
             address(susde), address(susdeAdapter), 0.998e36, 1e36, 1_000_000e6, 1_000_000e18, 0.999e36, false
         );
         minting.setWhitelisted(address(usdeAdapter));
-        minting.setWhitelisted(address(susdeAdapter));
     }
 
     function _proxy(address impl) internal returns (address) {
         Proxy proxy = new Proxy();
-        proxy.initialize(
-            impl, address(this), abi.encodeCall(AbstractEthenaUSDCAssetAdapter.initialize, (address(this)))
-        );
+        proxy.initialize(impl, address(this), abi.encodeCall(USDeAssetAdapter.initialize, (address(this))));
         return address(proxy);
     }
 
-    function _order(AbstractEthenaUSDCAssetAdapter adapter, uint128 amount, uint128 received, uint128 nonce)
+    function _order(USDeAssetAdapter adapter, uint128 amount, uint128 received, uint128 nonce)
         internal
         view
         returns (IEthenaMinting.Order memory)
@@ -103,7 +95,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         minting.redeem(order, IEthenaMinting.Signature(IEthenaMinting.SignatureType.EIP1271, ""));
     }
 
-    function _settle(AbstractEthenaUSDCAssetAdapter adapter, uint256 id, uint128 amount, uint128 received) internal {
+    function _settle(USDeAssetAdapter adapter, uint256 id, uint128 amount, uint128 received) internal {
         IEthenaMinting.Order memory order = _order(adapter, amount, received, uint128(id + 1));
         adapter.authorizeOrder(id, order);
         _execute(order);
@@ -160,23 +152,39 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         vm.stopPrank();
     }
 
-    function test_SUSDe_NativeCooldownClaimsUSDeIntoAdapterAndUSDCIntoARM() public {
+    function test_SUSDe_MatureClaimClearsPendingWhileUSDeQuoteIsBelowFloor() public {
+        usde.mint(address(arm), 100e18);
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        vm.expectRevert("Adapter: below cross price");
+        usdeAdapter.authorizeOrder(0, _order(usdeAdapter, 100e18, 99.8e6, 1));
+
         susde.mint(address(arm), 80e18);
         arm.requestBaseAssetRedeem(address(susde), 80e18);
-
-        vm.warp(block.timestamp + 7 days);
-        susdeAdapter.claimUnstake(0);
-        assertEq(usde.balanceOf(address(susdeAdapter)), 100e18);
-        assertEq(usde.balanceOf(address(arm)), 0);
-
-        vm.expectRevert("Adapter: order not executed");
+        assertFalse(susdeAdapter.isClaimable(0));
+        vm.expectRevert("MockSUSDe: invalid cooldown");
         arm.claimBaseAssetRedeem(address(susde), 80e18);
 
-        _settle(susdeAdapter, 0, 100e18, 99.9e6);
-        (,, uint256 received) = arm.claimBaseAssetRedeem(address(susde), 80e18);
-        assertEq(received, 99.9e6);
-        assertEq(usde.balanceOf(address(arm)), 0);
+        vm.warp(block.timestamp + 7 days);
+        assertTrue(susdeAdapter.isClaimable(0));
+        uint256 nav = arm.totalAssets();
+        uint256 cash = usdc.balanceOf(address(arm));
+        (uint256 shares, uint256 expected, uint256 received) = arm.claimBaseAssetRedeem(address(susde), 80e18);
+        assertEq(shares, 80e18);
+        assertEq(expected, 100e6);
+        assertEq(received, 0);
+        assertEq(usde.balanceOf(address(arm)), 100e18);
+        assertEq(usdc.balanceOf(address(arm)), cash);
+        assertEq(arm.totalAssets(), nav);
         assertEq(susdeAdapter.nextPendingIndex(), 1);
+        (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(address(susde));
+        assertEq(pending, 0);
+        assertEq(usdeAdapter.nextPendingIndex(), 0);
+
+        arm.requestBaseAssetRedeem(address(usde), 100e18);
+        _settle(usdeAdapter, 0, 100e18, 99.9e6);
+        _settle(usdeAdapter, 1, 100e18, 99.9e6);
+        arm.claimBaseAssetRedeem(address(usde), 200e18);
+        assertEq(usdc.balanceOf(address(arm)) - cash, 199.8e6);
     }
 
     function test_USDe_RequestSettleClaim_AtCrossPricePreservesNAV() public {
@@ -189,7 +197,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         IEthenaMinting.Order memory order = _order(usdeAdapter, 100e18, 99.9e6, 1);
         bytes32 orderHash = minting.hashOrder(order);
         vm.expectEmit(true, true, false, true, address(usdeAdapter));
-        emit AbstractEthenaUSDCAssetAdapter.OrderAuthorized(
+        emit USDeAssetAdapter.OrderAuthorized(
             0, orderHash, order.nonce, order.collateral_amount, order.expiry, order.order_id
         );
         _settle(usdeAdapter, 0, 100e18, 99.9e6);
@@ -206,42 +214,40 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         arm.claimBaseAssetRedeem(address(usde), 100e18);
     }
 
-    function test_SUSDe_ZeroDay_ImmediateUnderlyingAndSameBlockSettlement() public {
+    function test_SUSDe_ZeroDay_ImmediateUnderlyingAndSameBlockClaim() public {
         susde.setCooldownDuration(0);
         susde.mint(address(arm), 80e18);
-        uint256 beforeAssets = arm.totalAssets();
+        uint256 nav = arm.totalAssets();
         (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(address(susde), 80e18);
         assertEq(shares, 80e18);
         assertEq(expected, 100e6);
+        assertTrue(susdeAdapter.isClaimable(0));
         assertEq(usde.balanceOf(address(susdeAdapter)), 100e18);
-        assertEq(arm.totalAssets(), beforeAssets);
-        _settle(susdeAdapter, 0, 100e18, 100e6);
-        (,, uint256 received) = arm.claimBaseAssetRedeem(address(susde), 80e18);
-        assertEq(received, 100e6);
-        assertEq(arm.totalAssets(), beforeAssets + 0.1e6);
+        assertEq(arm.totalAssets(), nav);
+        (,, uint256 received) = arm.claimBaseAssetRedeem(address(susde), shares);
+        assertEq(received, 0);
+        assertEq(usde.balanceOf(address(arm)), 100e18);
+        assertEq(arm.totalAssets(), nav);
     }
 
-    function test_SUSDe_Cooldown_MixedModesAndFIFO() public {
+    function test_SUSDe_CooldownDisabled_ClaimsNativeAndZeroDayRequestsInFIFO() public {
         susde.mint(address(arm), 160e18);
         arm.requestBaseAssetRedeem(address(susde), 80e18);
-        IEthenaMinting.Order memory order = _order(susdeAdapter, 100e18, 100e6, 1);
-        vm.expectRevert("Adapter: request not ready");
-        susdeAdapter.authorizeOrder(0, order);
-        vm.expectRevert("MockSUSDe: invalid cooldown");
-        susdeAdapter.claimUnstake(0);
+        assertFalse(susdeAdapter.isClaimable(0));
         susde.setCooldownDuration(0);
-        // No request delay at zero cooldown, even when a native request is still pending.
         arm.requestBaseAssetRedeem(address(susde), 80e18);
-        _settle(susdeAdapter, 1, 100e18, 100e6);
-        vm.expectRevert("Adapter: order not executed");
-        arm.claimBaseAssetRedeem(address(susde), 80e18);
-        susdeAdapter.claimUnstake(0);
-        _settle(susdeAdapter, 0, 100e18, 100e6);
-        // Claiming one request must leave the other request's USDC untouched.
-        arm.claimBaseAssetRedeem(address(susde), 80e18);
-        assertEq(usdc.balanceOf(address(susdeAdapter)), 100e6);
-        arm.claimBaseAssetRedeem(address(susde), 80e18);
-        assertEq(usdc.balanceOf(address(susdeAdapter)), 0);
+        assertTrue(susdeAdapter.isClaimable(0));
+        assertTrue(susdeAdapter.isClaimable(1));
+        vm.expectRevert("Adapter: invalid redeem amount");
+        arm.claimBaseAssetRedeem(address(susde), 120e18);
+        assertEq(susdeAdapter.nextPendingIndex(), 0);
+        assertEq(usde.balanceOf(address(arm)), 0);
+        (uint256 claimed, uint256 expected, uint256 received) = arm.claimBaseAssetRedeem(address(susde), 160e18);
+        assertEq(claimed, 160e18);
+        assertEq(expected, 200e6);
+        assertEq(received, 0);
+        assertEq(usde.balanceOf(address(arm)), 200e18);
+        assertEq(susdeAdapter.nextPendingIndex(), 2);
     }
 
     function test_SUSDe_ParallelCooldowns_DoNotResetEarlierRequest() public {
@@ -250,9 +256,11 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         vm.warp(block.timestamp + 1 days);
         arm.requestBaseAssetRedeem(address(susde), 80e18);
         vm.warp(block.timestamp + 6 days);
-        susdeAdapter.claimUnstake(0);
+        arm.claimBaseAssetRedeem(address(susde), 80e18);
+        assertEq(usde.balanceOf(address(arm)), 100e18);
+        assertFalse(susdeAdapter.isClaimable(1));
         vm.expectRevert("MockSUSDe: invalid cooldown");
-        susdeAdapter.claimUnstake(1);
+        arm.claimBaseAssetRedeem(address(susde), 80e18);
     }
 
     function test_SUSDe_ZeroToPositiveCooldown_PreservesReadyRequest() public {
@@ -261,7 +269,6 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         arm.requestBaseAssetRedeem(address(susde), 80e18);
         susde.setCooldownDuration(7 days);
         susde.setRate(2e18);
-        _settle(susdeAdapter, 0, 100e18, 100e6);
         (, uint256 expected,) = arm.claimBaseAssetRedeem(address(susde), 80e18);
         assertEq(expected, 100e6); // Frozen at request time, independent of later exchange rates.
     }
@@ -421,88 +428,70 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         _testSettlementFailure(SettlementFailure.InsufficientLiquidity);
     }
 
-    /// @dev Exercise each outage with USDe, zero-day sUSDe, and matured native-cooldown sUSDe.
     function _testSettlementFailure(SettlementFailure failure) internal {
-        for (uint256 mode; mode < 3; ++mode) {
-            bool isUSDe = mode == 0;
-            AbstractEthenaUSDCAssetAdapter adapter =
-                isUSDe ? AbstractEthenaUSDCAssetAdapter(address(usdeAdapter)) : susdeAdapter;
-            address base = isUSDe ? address(usde) : address(susde);
-            uint256 shares = isUSDe ? 100e18 : 80e18;
-            if (isUSDe) {
-                usde.mint(address(arm), shares);
-            } else {
-                susde.setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
-                susde.mint(address(arm), shares);
-            }
-            uint256 id = adapter.totalRequests();
-            uint256 beforeAssets = arm.totalAssets();
-            uint256 beforeCash = usdc.balanceOf(address(arm));
-            arm.requestBaseAssetRedeem(base, shares);
-            if (mode == 2) {
-                vm.warp(block.timestamp + 1 days);
-                susdeAdapter.claimUnstake(id);
-            }
-            IEthenaMinting.Order memory order = _order(adapter, 100e18, 99.9e6, uint128(id + 1));
-            adapter.authorizeOrder(id, order);
+        USDeAssetAdapter adapter = usdeAdapter;
+        address base = address(usde);
+        uint256 shares = 100e18;
+        uint256 id = adapter.totalRequests();
+        usde.mint(address(arm), shares);
+        uint256 beforeAssets = arm.totalAssets();
+        uint256 beforeCash = usdc.balanceOf(address(arm));
+        arm.requestBaseAssetRedeem(base, shares);
+        IEthenaMinting.Order memory order = _order(adapter, 100e18, 99.9e6, uint128(id + 1));
+        adapter.authorizeOrder(id, order);
 
-            uint256 liquidity = usdc.balanceOf(address(minting));
-            bytes memory expectedRevert;
-            if (failure == SettlementFailure.Paused) {
-                minting.setRedeemPaused(true);
-                expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: redeem paused");
-            } else if (failure == SettlementFailure.WhitelistRevoked) {
-                minting.removeWhitelisted(address(adapter));
-                expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: not whitelisted");
-            } else if (failure == SettlementFailure.RelayerRevoked) {
-                minting.setRelayerRevoked(true);
-                expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: only relayer");
-            } else {
-                usdc.burn(address(minting), liquidity);
-                // Solmate's ERC20 reverts on balance underflow after the mock burns USDe and consumes the nonce.
-                expectedRevert = abi.encodeWithSignature("Panic(uint256)", 0x11);
-            }
-
-            bytes32 pendingState = _settlementState(adapter, base, id);
-            vm.expectRevert(expectedRevert);
-            _execute(order);
-            assertFalse(adapter.orderExecuted(id), "failed execution must not consume nonce");
-            assertTrue(adapter.approvedOrders(minting.hashOrder(order)), "authorization remains retryable");
-            assertEq(_settlementState(adapter, base, id), pendingState, "settlement failure preserves state");
-
-            vm.expectRevert("Adapter: order not executed");
-            arm.claimBaseAssetRedeem(base, shares);
-            assertEq(_settlementState(adapter, base, id), pendingState, "failed ARM claim preserves state");
-
-            if (failure == SettlementFailure.Paused) minting.setRedeemPaused(false);
-            else if (failure == SettlementFailure.WhitelistRevoked) minting.setWhitelisted(address(adapter));
-            else if (failure == SettlementFailure.RelayerRevoked) minting.setRelayerRevoked(false);
-            else usdc.mint(address(minting), liquidity);
-
-            // Retry the exact authorized order and claim the original request after recovery.
-            _execute(order);
-            assertTrue(adapter.orderExecuted(id));
-            (uint256 claimed, uint256 expected, uint256 received) = arm.claimBaseAssetRedeem(base, shares);
-            assertEq(claimed, shares);
-            assertEq(expected, 100e6);
-            assertEq(received, 99.9e6);
-            assertEq(usdc.balanceOf(address(arm)), beforeCash + received);
-            assertEq(arm.totalAssets(), beforeAssets);
-            assertEq(adapter.nextPendingIndex(), id + 1);
-            assertFalse(adapter.approvedOrders(minting.hashOrder(order)));
-            assertEq(usde.balanceOf(address(adapter)), 0);
-            assertEq(usdc.balanceOf(address(adapter)), 0);
-            (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(base);
-            assertEq(pending, 0);
+        uint256 liquidity = usdc.balanceOf(address(minting));
+        bytes memory expectedRevert;
+        if (failure == SettlementFailure.Paused) {
+            minting.setRedeemPaused(true);
+            expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: redeem paused");
+        } else if (failure == SettlementFailure.WhitelistRevoked) {
+            minting.removeWhitelisted(address(adapter));
+            expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: not whitelisted");
+        } else if (failure == SettlementFailure.RelayerRevoked) {
+            minting.setRelayerRevoked(true);
+            expectedRevert = abi.encodeWithSignature("Error(string)", "Minting: only relayer");
+        } else {
+            usdc.burn(address(minting), liquidity);
+            // Solmate's ERC20 reverts on balance underflow after the mock burns USDe and consumes the nonce.
+            expectedRevert = abi.encodeWithSignature("Panic(uint256)", 0x11);
         }
+
+        bytes32 pendingState = _settlementState(adapter, base, id);
+        vm.expectRevert(expectedRevert);
+        _execute(order);
+        assertFalse(adapter.orderExecuted(id), "failed execution must not consume nonce");
+        assertTrue(adapter.approvedOrders(minting.hashOrder(order)), "authorization remains retryable");
+        assertEq(_settlementState(adapter, base, id), pendingState, "settlement failure preserves state");
+
+        vm.expectRevert("Adapter: order not executed");
+        arm.claimBaseAssetRedeem(base, shares);
+        assertEq(_settlementState(adapter, base, id), pendingState, "failed ARM claim preserves state");
+
+        if (failure == SettlementFailure.Paused) minting.setRedeemPaused(false);
+        else if (failure == SettlementFailure.WhitelistRevoked) minting.setWhitelisted(address(adapter));
+        else if (failure == SettlementFailure.RelayerRevoked) minting.setRelayerRevoked(false);
+        else usdc.mint(address(minting), liquidity);
+
+        // Retry the exact authorized order and claim the original request after recovery.
+        _execute(order);
+        assertTrue(adapter.orderExecuted(id));
+        (uint256 claimed, uint256 expected, uint256 received) = arm.claimBaseAssetRedeem(base, shares);
+        assertEq(claimed, shares);
+        assertEq(expected, 100e6);
+        assertEq(received, 99.9e6);
+        assertEq(usdc.balanceOf(address(arm)), beforeCash + received);
+        assertEq(arm.totalAssets(), beforeAssets);
+        assertEq(adapter.nextPendingIndex(), id + 1);
+        assertFalse(adapter.approvedOrders(minting.hashOrder(order)));
+        assertEq(usde.balanceOf(address(adapter)), 0);
+        assertEq(usdc.balanceOf(address(adapter)), 0);
+        (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(base);
+        assertEq(pending, 0);
     }
 
     /// @dev Include the request, FIFO cursor, ARM pending accounting, token balances and USDe supply.
-    function _settlementState(AbstractEthenaUSDCAssetAdapter adapter, address base, uint256 id)
-        internal
-        view
-        returns (bytes32)
-    {
+    function _settlementState(USDeAssetAdapter adapter, address base, uint256 id) internal view returns (bytes32) {
         (bool ok, bytes memory request) = address(adapter).staticcall(abi.encodeWithSignature("requests(uint256)", id));
         assertTrue(ok);
         (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(base);
@@ -530,8 +519,6 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         susdeAdapter.requestRedeem(100e18);
         vm.expectRevert("Adapter: only ARM");
         susdeAdapter.redeem(100e18);
-        vm.expectRevert(OwnableOperable.OnlyOperatorOrOwner.selector);
-        susdeAdapter.claimUnstake(0);
         vm.expectRevert(OwnableOperable.OnlyOperatorOrOwner.selector);
         usdeAdapter.cancelOrder(0, bytes32(0));
         vm.stopPrank();
@@ -596,79 +583,34 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(usde.balanceOf(address(arm)), 1e12 - 1);
     }
 
-    function test_CapsUnderlyingUSDeAndLeavesExcessInARM_AllModes() public {
-        uint256 cap = 10_000_000e18;
-        uint256 offeredShares = 12_000_000e18;
-        usde.mint(address(susde), 2 * cap);
-        for (uint256 mode; mode < 3; ++mode) {
-            AbstractEthenaUSDCAssetAdapter adapter =
-                mode == 0 ? AbstractEthenaUSDCAssetAdapter(address(usdeAdapter)) : susdeAdapter;
-            address base = mode == 0 ? address(usde) : address(susde);
-            if (mode == 0) {
-                usde.mint(address(arm), offeredShares);
-            } else {
-                susde.setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
-                susde.mint(address(arm), offeredShares);
-            }
-            uint256 balanceBefore = IERC20(base).balanceOf(address(arm));
-            uint256 adapterUSDeBefore = usde.balanceOf(address(adapter));
-            uint256 id = adapter.totalRequests();
-            (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(base, offeredShares);
-            assertEq(requested, mode == 0 ? cap : 8_000_000e18);
-            assertEq(expected, 10_000_000e6);
-            assertEq(IERC20(base).balanceOf(address(arm)), balanceBefore - requested);
-            assertEq(adapter.totalRequests(), id + 1);
-            (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
-            assertEq(queuedShares, requested);
-            assertEq(queuedAmount, cap);
-            if (mode == 2) {
-                assertEq(usde.balanceOf(address(adapter)), adapterUSDeBefore);
-                vm.warp(block.timestamp + 1 days);
-                susdeAdapter.claimUnstake(id);
-            }
-            assertEq(usde.balanceOf(address(adapter)), adapterUSDeBefore + cap);
-        }
+    function test_USDe_CapsRFQAndLeavesExcessInARM() public {
+        usde.mint(address(arm), 12_000_000e18);
+        (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(address(usde), 12_000_000e18);
+        assertEq(requested, 10_000_000e18);
+        assertEq(expected, 10_000_000e6);
+        assertEq(usde.balanceOf(address(arm)), 2_000_000e18);
+        assertEq(usde.balanceOf(address(usdeAdapter)), requested);
     }
 
-    function test_RoundsRFQAmountAndPreservesRemainder_AllModes() public {
-        uint256 underlying = 1_000.123459e18;
-        uint128 rounded = 1_000.12345e18;
-        for (uint256 mode; mode < 3; ++mode) {
-            AbstractEthenaUSDCAssetAdapter adapter =
-                mode == 0 ? AbstractEthenaUSDCAssetAdapter(address(usdeAdapter)) : susdeAdapter;
-            address base = mode == 0 ? address(usde) : address(susde);
-            uint256 shares = mode == 0 ? underlying : susde.convertToShares(underlying);
-            uint256 beforeBase = IERC20(base).balanceOf(address(arm));
-            if (mode == 0) {
-                usde.mint(address(arm), shares);
-            } else {
-                susde.setCooldownDuration(mode == 1 ? 0 : uint24(1 days));
-                susde.mint(address(arm), shares);
-            }
-            uint256 beforeUSDe = usde.balanceOf(address(arm));
-            uint256 id = adapter.totalRequests();
-            (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(base, shares);
-            assertEq(requested, mode == 0 ? rounded : susde.previewWithdraw(rounded));
-            assertEq(expected, rounded / 1e12);
-            {
-                (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
-                assertEq(queuedShares, requested);
-                assertEq(queuedAmount, rounded);
-            }
-            if (mode == 2) {
-                assertEq(usde.balanceOf(address(arm)), beforeUSDe);
-                assertEq(usde.balanceOf(address(adapter)), 0);
-                vm.warp(block.timestamp + 1 days);
-                susdeAdapter.claimUnstake(id);
-            }
-            assertLt(requested, shares, "rounding leaves base assets in the ARM");
-            assertEq(IERC20(base).balanceOf(address(arm)), beforeBase + shares - requested);
-            assertEq(usde.balanceOf(address(arm)), mode == 0 ? beforeUSDe - rounded : beforeUSDe);
-            assertEq(usde.balanceOf(address(adapter)), rounded);
-            _settle(adapter, id, rounded, uint128(expected));
-            arm.claimBaseAssetRedeem(base, requested);
-            assertEq(usde.balanceOf(address(adapter)), 0);
-        }
+    function test_SUSDe_WithdrawsAboveUSDeRFQCap() public {
+        susde.setCooldownDuration(0);
+        usde.mint(address(susde), 20_000_000e18);
+        susde.mint(address(arm), 12_000_000e18);
+        (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(address(susde), 12_000_000e18);
+        assertEq(requested, 12_000_000e18);
+        assertEq(expected, 15_000_000e6);
+        arm.claimBaseAssetRedeem(address(susde), requested);
+        assertEq(usde.balanceOf(address(arm)), 15_000_000e18);
+    }
+
+    function test_USDe_RoundsRFQAmountAndPreservesRemainder() public {
+        usde.mint(address(arm), 1_000.123459e18);
+        (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(address(usde), 1_000.123459e18);
+        assertEq(requested, 1_000.12345e18);
+        assertEq(expected, 1_000.12345e6);
+        assertEq(usde.balanceOf(address(arm)), 0.000009e18);
+        _settle(usdeAdapter, 0, uint128(requested), uint128(expected));
+        arm.claimBaseAssetRedeem(address(usde), requested);
     }
 
     function test_QuoteAtCrossPriceAndOneAtomicUnitBelow() public {
@@ -695,18 +637,16 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         _settle(usdeAdapter, 0, amount, 999_001);
     }
 
-    function test_SUSDe_UsesItsOwnCrossPriceWhenUSDeIsAtPar() public {
+    function test_SUSDe_HandoffRevaluesUSDeAtItsOwnCrossPrice() public {
         arm.setCrossPrice(address(usde), 1e36);
         susde.setCooldownDuration(0);
         susde.mint(address(arm), 80e18);
         uint256 beforeAssets = arm.totalAssets();
-        (, uint256 gross) = arm.requestBaseAssetRedeem(address(susde), 80e18);
+        (uint256 shares, uint256 gross) = arm.requestBaseAssetRedeem(address(susde), 80e18);
         assertEq(gross, 100e6);
-        assertEq(susdeAdapter.minimumRedeemUSDC(0), 99.9e6);
         assertEq(arm.totalAssets(), beforeAssets);
-        _settle(susdeAdapter, 0, 100e18, 99.95e6);
-        arm.claimBaseAssetRedeem(address(susde), 80e18);
-        assertEq(arm.totalAssets(), beforeAssets + 0.05e6);
+        arm.claimBaseAssetRedeem(address(susde), shares);
+        assertEq(arm.totalAssets(), beforeAssets + 0.1e6);
     }
 
     function testFuzz_USDe_Accounting(uint128 amount, uint16 feeBps) public {
