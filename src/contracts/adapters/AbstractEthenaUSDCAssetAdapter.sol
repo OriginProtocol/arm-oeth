@@ -20,10 +20,14 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     uint256 private constant UNWIND_CLAIM_FLAG = 1 << 255;
     /// @notice Maximum underlying per redemption request. 10_000_000e18 = 10 million USDe.
     uint256 public constant MAX_USDE_PER_REQUEST = 10_000_000e18;
+    /// @notice USDC ARM proxy that queues redemptions and receives settlement proceeds.
     address public immutable arm;
     address private immutable baseAsset;
+    /// @notice Underlying token redeemed through Ethena. 1e18 = 1 USDe.
     IERC20 public immutable usde;
+    /// @notice Token received from Ethena and paid to the ARM. 1e6 = 1 USDC.
     IERC20 public immutable usdc;
+    /// @notice Ethena mint and redeem contract that validates and settles orders.
     IEthenaMinting public immutable minting;
 
     struct Request {
@@ -36,10 +40,16 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         uint128 usdcAmount;
     }
 
+    /// @notice Queued redemptions keyed by request ID. Entries are cleared on claim or unwind.
     mapping(uint256 => Request) public requests;
+    /// @notice Number of redemptions ever queued. This is also the next request ID.
     uint256 public totalRequests;
+    /// @notice ID of the current FIFO head, or totalRequests when the queue is empty.
     uint256 public nextPendingIndex;
+    /// @notice Whether an order hash has a stored authorization.
+    /// @dev Execution also requires the quoted payout to meet the ARM's live cross-price floor.
     mapping(bytes32 => bool) public approvedOrders;
+    /// @notice Whether a nonce has been assigned to an order. It stays reserved after cancellation or claim.
     mapping(uint128 => bool) public reservedNonces;
     // Reserve the three retired fee and gas slots to preserve derived adapter storage.
     uint256[3] private _deprecatedRedeemCosts;
@@ -50,6 +60,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
 
     modifier onlyARM() {
         require(msg.sender == arm, "Adapter: only ARM");
+
         _;
     }
 
@@ -60,6 +71,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     /// @param _baseAsset Registered USDe or sUSDe token whose ARM cross price sets the RFQ floor.
     constructor(address _arm, address _usde, address _usdc, address _minting, address _baseAsset) {
         require(_arm != address(0) && _minting != address(0), "Adapter: invalid address");
+
         arm = _arm;
         baseAsset = _baseAsset;
         usde = IERC20(_usde);
@@ -69,6 +81,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
             IERC20Metadata(_usde).decimals() == 18 && IERC20Metadata(_usdc).decimals() == 6, "Adapter: invalid decimals"
         );
         require(minting.usde() == _usde, "Adapter: invalid USDe");
+
         _setOwner(address(0));
         _disableInitializers();
     }
@@ -119,6 +132,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         require(
             order.nonce > 0 && order.nonce <= type(uint64).max && !reservedNonces[order.nonce], "Adapter: invalid nonce"
         );
+
         minting.verifyNonce(address(this), order.nonce);
         require(order.collateral_amount >= _minimumRedeemUSDC(request.usdeAmount), "Adapter: below cross price");
 
@@ -129,6 +143,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         reservedNonces[order.nonce] = true;
         approvedOrders[orderHash] = true;
         orderRequestIdsPlusOne[orderHash] = requestId + 1;
+
         emit OrderAuthorized(requestId, orderHash, order.nonce, order.collateral_amount, order.expiry, order.order_id);
     }
 
@@ -141,6 +156,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         bytes32 orderHash = request.orderHash;
         require(orderHash != bytes32(0), "Adapter: no order");
         require(orderHash == expectedOrderHash, "Adapter: order changed");
+
         _revokeOrder(requestId, request);
         request.orderHash = bytes32(0);
         request.nonce = 0;
@@ -155,6 +171,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         minting.verifyNonce(address(this), request.nonce);
         delete approvedOrders[orderHash];
         delete orderRequestIdsPlusOne[orderHash];
+
         emit OrderCancelled(requestId, orderHash);
     }
 
@@ -163,8 +180,10 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     /// @param hash EIP-712 order hash returned by Ethena's mint and redeem contract.
     function isValidSignature(bytes32 hash, bytes calldata) external view returns (bytes4) {
         uint256 idPlusOne = orderRequestIdsPlusOne[hash];
+
         if (idPlusOne == 0) return bytes4(0xffffffff);
         Request storage request = requests[idPlusOne - 1];
+
         return request.usdcAmount >= _minimumRedeemUSDC(request.usdeAmount)
             ? IERC1271.isValidSignature.selector
             : bytes4(0xffffffff);
@@ -174,6 +193,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     /// @param requestId Queued redemption whose authorized nonce is checked.
     function orderExecuted(uint256 requestId) public view returns (bool) {
         Request storage request = requests[requestId];
+
         if (request.orderHash == bytes32(0)) return false;
         try minting.verifyNonce(address(this), request.nonce) returns (uint128, uint256, uint256) {
             return false;
@@ -196,12 +216,14 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
     {
         require(shares > 0, "Adapter: zero shares");
+
         if ((shares & UNWIND_CLAIM_FLAG) != 0) return _unwindHead(shares);
         uint256 cursor = nextPendingIndex;
         while (cursor < totalRequests && sharesClaimed < shares) {
             Request storage request = requests[cursor];
             require(sharesClaimed + request.shares <= shares, "Adapter: invalid redeem amount");
             require(orderExecuted(cursor), "Adapter: order not executed");
+
             sharesClaimed += request.shares;
             assetsExpected += request.assetsExpected;
             assetsReceived += request.usdcAmount;
@@ -210,6 +232,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
             delete requests[cursor++];
         }
         require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");
+
         nextPendingIndex = cursor;
         usdc.safeTransfer(arm, assetsReceived);
     }
@@ -232,8 +255,10 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     {
         uint256 id = nextPendingIndex;
         require(id < totalRequests, "Adapter: no FIFO head");
+
         Request storage request = requests[id];
         require(command == encodeUnwindClaim(id, request.orderHash), "Adapter: head or order changed");
+
         _requireRegisteredUSDe();
         if (request.orderHash != bytes32(0)) _revokeOrder(id, request);
         _prepareUnwind(id, request);
@@ -244,7 +269,9 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         delete requests[id];
         nextPendingIndex = id + 1;
         usde.safeTransfer(arm, amountReturned);
+
         emit RedeemUnwound(id, amountReturned, assetsExpected);
+
         return (sharesClaimed, assetsExpected, 0);
     }
 
@@ -269,6 +296,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     function minimumRedeemUSDC(uint256 requestId) external view returns (uint256) {
         Request storage request = requests[requestId];
         require(request.shares > 0, "Adapter: no request");
+
         return _minimumRedeemUSDC(request.usdeAmount);
     }
 
@@ -279,6 +307,7 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     function _minimumRedeemUSDC(uint256 usdeAmount) internal view returns (uint256) {
         (,,,, uint128 crossPrice,,,, address adapter) = IARMBaseAssets(arm).baseAssetConfigs(baseAsset);
         require(adapter == address(this) && crossPrice > 0, "Adapter: base not registered");
+
         return Math.mulDiv(usdeAmount / USDE_SCALE, crossPrice, PRICE_SCALE, Math.Rounding.Ceil);
     }
 
@@ -287,9 +316,12 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
     /// @return Amount rounded down in the same units.
     function _roundRFQAmount(uint256 amount) internal pure returns (uint256) {
         require(amount <= MAX_USDE_PER_REQUEST, "Adapter: USDe amount exceeds request cap");
+
         uint256 magnitude = Math.log10(amount);
+
         if (magnitude < 9) return amount;
         uint256 unit = 10 ** (magnitude - 8);
+
         return amount / unit * unit;
     }
 
@@ -304,10 +336,13 @@ abstract contract AbstractEthenaUSDCAssetAdapter is Initializable, IAssetAdapter
         returns (uint256 sharesRequested, uint256 assetsExpected)
     {
         require(usdeAmount >= USDE_SCALE, "Adapter: amount too small");
+
         assetsExpected = usdeAmount / USDE_SCALE;
         uint256 requestId = totalRequests++;
         requests[requestId] = Request(shares, assetsExpected, usdeAmount, unstaker, bytes32(0), 0, 0);
+
         emit RedeemRequested(requestId, shares, assetsExpected);
+
         return (shares, assetsExpected);
     }
 }
