@@ -9,7 +9,8 @@ const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "settleUSDCEthenaWithdraw",
-  description: "Settle and claim USDC ARM Ethena redemptions in FIFO order",
+  description:
+    "Settle USDe RFQs and claim ready Ethena withdrawals in FIFO order",
   chains: [1],
   params: (t) =>
     t

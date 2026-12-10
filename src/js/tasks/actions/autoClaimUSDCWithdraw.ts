@@ -12,7 +12,8 @@ const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "autoClaimUSDCWithdraw",
-  description: "Claim USDC settled through Paxos or Ethena for the USDC ARM",
+  description:
+    "Claim settled USDC or mature sUSDe withdrawals for the USDC ARM",
   chains: [1],
   params: (t) =>
     t
@@ -24,7 +25,7 @@ action({
       )
       .addOptionalParam(
         "minAmount",
-        "Minimum settled USDC required before a claim is made (1 = 1 USDC).",
+        "Minimum settled USDC before claiming (1 = 1 USDC). Mature sUSDe claims pay USDe and skip this cutoff.",
         100,
         types.float,
       )
