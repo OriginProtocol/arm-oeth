@@ -9,11 +9,13 @@ unpegged so the ARM uses the vault exchange rate to value sUSDe.
 ## sUSDe withdrawals
 
 1. The ARM operator calls `requestBaseAssetRedeem(SUSDE, shares)`. The adapter
-   requires USDe to be registered so the ARM will value the returned asset. It
-   rounds the underlying down to a whole USDC atomic unit and leaves the
-   unused sUSDe shares in the ARM. With zero cooldown, it withdraws that USDe
-   into the adapter immediately. With a positive cooldown, it starts a native
-   cooldown using a dedicated clone so later requests cannot reset it.
+   requires USDe to be registered so the ARM will value the returned asset.
+   With zero cooldown, it rounds the underlying down to a whole USDC atomic
+   unit, withdraws that USDe into the adapter immediately and leaves the unused
+   sUSDe shares in the ARM. With a positive cooldown, it starts a native
+   `cooldownShares` for all the shares using a dedicated clone so later requests
+   cannot reset it. The pending value is the cooled-down USDe rounded down to a
+   USDC atomic unit.
 2. Once a whole FIFO prefix is ready, the operator calls
    `claimBaseAssetRedeem(SUSDE, shares)`. The adapter releases any native cooldowns
    and sends the USDe to the ARM. The ARM removes the original pending sUSDe value
