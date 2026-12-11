@@ -651,8 +651,7 @@ Runs on pull requests and on pushes to `main`, compiled with Solar. Changes limi
 |-----|--------------|--------------------------|
 | **build** | `forge fmt --check`, full Solar build | No |
 | **contract-sizes** | Contract sizes with solc | No |
-| **unit-tests** | `test/unit/**` except `test/unit/**/fuzz/**` | No |
-| **unit-fuzz-tests** | `test/unit/**/fuzz/**` | No |
+| **unit-tests** | `test/unit/**` | No |
 | **fork-tests** | `test/fork/**` on the pinned block | No (deploys from scratch) |
 | **smoke-tests** | `test/smoke/**` on the pinned block | Yes (bootstraps DeployManager) |
 | **invariant-tests** | LidoARM and EthenaARM, `lite` profile | No (deploys from scratch) |
