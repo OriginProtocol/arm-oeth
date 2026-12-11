@@ -11,15 +11,54 @@ DEPLOY_SCRIPT   := script/deploy/DeployManager.s.sol
 DEPLOY_BASE     := --account deployerKey --sender $(DEPLOYER_ADDRESS) --broadcast --slow
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
+# ║                                 COMPILERS                                    ║
+# ╚══════════════════════════════════════════════════════════════════════════════╝
+
+# Build, test, coverage and gas run on Solar (~1s full build). Anything that deploys or simulates a
+# deployment runs on solc: that is the bytecode that goes on-chain and gets verified.
+SOLAR           := solar:0.3.1
+SOLC            := 0.8.36
+
+# Foundry release used by `make install` and by CI. CI reads FOUNDRY, SOLAR and SOLC from this file
+# (.github/actions/setup), so this is the only place to bump them.
+FOUNDRY         := v1.10.1
+
+# FOUNDRY_SOLC / DAPP_SOLC from the shell or .env override `--use`, so never pass them to forge.
+unexport FOUNDRY_SOLC FOUNDRY_SOLC_VERSION DAPP_SOLC DAPP_SOLC_VERSION
+
+# out/ and cache/ are shared by both compilers, and forge reuses artifacts built by the other one.
+# OUT_COMPILERS lists the compilers that built out/, named like `--use` ("0.8.36", "solar:0.3.1").
+OUT_COMPILERS   = grep -rhoE --include='*.json' '[0-9]+\.[0-9]+\.[0-9]+\+commit\.[0-9a-f]+(\.solar\.[0-9]+\.[0-9]+\.[0-9]+)?' out 2>/dev/null \
+                  | sed -E 's/.*\.solar\./solar:/; s/\+commit\..*//' | sort -u
+
+# Wipe out/ and cache/ if they hold artifacts from any compiler other than $(1).
+define fresh-out
+	@if $(OUT_COMPILERS) | grep -qvxF '$(1)'; then \
+		echo "out/ holds artifacts from another compiler than $(1): removing out/ and cache/"; \
+		rm -rf out cache; \
+	fi
+endef
+
+# Deployments: always start from scratch, build with solc, and refuse to go on if out/ holds anything else.
+define build-solc
+	rm -rf out cache
+	forge build --use $(SOLC)
+	@found="$$($(OUT_COMPILERS))"; if [ "$$found" != "$(SOLC)" ]; then \
+		echo "ERROR: out/ must be built by solc $(SOLC) only, found: $$found"; exit 1; \
+	fi
+endef
+
+# ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  DEFAULT                                     ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
 default:
 	forge fmt
-	forge build
+	$(call fresh-out,$(SOLAR))
+	forge build --use $(SOLAR)
 
 install:
-	foundryup --install v1.8.1
+	foundryup --install $(FOUNDRY)
 	forge soldeer install
 	pnpm install
 
@@ -43,11 +82,14 @@ clean-all: clean clean-crytic
 
 # Base test command
 test-base:
-	forge test --summary --fail-fast --show-progress -vvv
+	$(call fresh-out,$(SOLAR))
+	forge test --use $(SOLAR) --summary --fail-fast --show-progress -vvv
 
-# Run all tests (excluding fuzzers by default)
+# Run all tests (excluding fuzzers by default). Smoke tests run last through test-smoke: they need a full
+# build first (they deploy script artifacts from out/) and isolation off.
 test:
-	FOUNDRY_NO_MATCH_CONTRACT=Fuzzer $(MAKE) test-base
+	FOUNDRY_NO_MATCH_CONTRACT=Fuzzer FOUNDRY_NO_MATCH_PATH='test/smoke/**' $(MAKE) test-base
+	$(MAKE) test-smoke
 
 # Run tests matching a function name: make test-f-testSwap
 test-f-%:
@@ -64,9 +106,11 @@ test-unit:
 test-fork:
 	FOUNDRY_MATCH_PATH='test/fork/**' $(MAKE) test-base
 
+# Isolation off: on forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode.
 test-smoke:
-	forge build
-	FOUNDRY_MATCH_PATH='test/smoke/**' $(MAKE) test-base
+	$(call fresh-out,$(SOLAR))
+	forge build --use $(SOLAR)
+	FOUNDRY_ISOLATE=false FOUNDRY_MATCH_PATH='test/smoke/**' $(MAKE) test-base
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                              INVARIANT TESTS                                 ║
@@ -86,8 +130,13 @@ test-invariants:
 # ║                                 COVERAGE                                     ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
+# Skipped by coverage, gas and snapshot: the smoke tests. They need a prior build and isolation off (see
+# test-smoke), and turning isolation off here would change the gas figures of everything else.
+SKIP_SMOKE      := --no-match-path 'test/smoke/**'
+
 coverage:
-	forge coverage --report lcov
+	$(call fresh-out,$(SOLAR))
+	forge coverage --use $(SOLAR) --report lcov $(SKIP_SMOKE)
 
 coverage-html: coverage
 	genhtml ./lcov.info -o coverage --branch-coverage
@@ -96,32 +145,38 @@ coverage-html: coverage
 # ║                                   GAS                                        ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
+# Gas figures below come from Solar bytecode, not from the solc bytecode that gets deployed.
+
 gas:
-	forge test --gas-report
+	$(call fresh-out,$(SOLAR))
+	forge test --use $(SOLAR) --gas-report $(SKIP_SMOKE)
 
 # Per-swap gas snapshots. `--isolate` runs each swap as its own transaction so storage warmed during
 # setUp() is cold again, making the recorded gas realistic and comparable between calls.
 gas-swap:
-	forge test --match-contract SwapGas --isolate
+	$(call fresh-out,$(SOLAR))
+	forge test --use $(SOLAR) --match-contract SwapGas --isolate
 
 snapshot:
-	forge snapshot
+	$(call fresh-out,$(SOLAR))
+	forge snapshot --use $(SOLAR) $(SKIP_SMOKE)
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  DEPLOY                                      ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
+# Deployments always rebuild from scratch with solc $(SOLC), never Solar (see COMPILERS above).
 deploy-mainnet:
-	forge build
-	@forge script $(DEPLOY_SCRIPT) --rpc-url $(MAINNET_URL) $(DEPLOY_BASE) --verify -vvvv
+	$(build-solc)
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(MAINNET_URL) $(DEPLOY_BASE) --verify -vvvv
 
 deploy-local:
-	forge build
-	@forge script $(DEPLOY_SCRIPT) --rpc-url $(LOCAL_URL) $(DEPLOY_BASE) -vvvv
+	$(build-solc)
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(LOCAL_URL) $(DEPLOY_BASE) -vvvv
 
 deploy-testnet:
-	forge build
-	@forge script $(DEPLOY_SCRIPT) --rpc-url $(TESTNET_URL) --broadcast --slow --unlocked -vvvv
+	$(build-solc)
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(TESTNET_URL) --broadcast --slow --unlocked -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                 SIMULATE                                     ║
@@ -129,16 +184,18 @@ deploy-testnet:
 
 # Simulate deployment on a fork of mainnet
 simulate:
-	forge build
-	@forge script $(DEPLOY_SCRIPT) --fork-url $(MAINNET_URL) -vvvv
+	$(build-solc)
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url $(MAINNET_URL) -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                            UPDATE DEPLOYMENTS                                ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
+# Only reads on-chain governance state and rewrites build/deployments-1.json: no bytecode is deployed.
 update-deployments:
-	forge build
-	@forge script script/automation/UpdateGovernanceMetadata.s.sol --fork-url $(MAINNET_URL) -vvvv
+	$(call fresh-out,$(SOLAR))
+	forge build --use $(SOLAR)
+	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url $(MAINNET_URL) -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  VERIFY                                      ║

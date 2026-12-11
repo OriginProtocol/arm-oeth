@@ -389,7 +389,7 @@ After a deployment, the JSON file initially has `proposalId = 0` and `tsGovernan
 - **Trigger:** Also available via `workflow_dispatch`
 - **Steps:**
   1. Setup environment (Foundry + Soldeer)
-  2. `forge build && forge script script/automation/UpdateGovernanceMetadata.s.sol --fork-url $MAINNET_URL -vvvv`
+  2. `forge build --use solar:0.3.1 && forge script script/automation/UpdateGovernanceMetadata.s.sol --use solar:0.3.1 --fork-url $MAINNET_URL -vvvv` (Solar is fine here: nothing is deployed)
   3. If `build/deployments-*.json` changed, auto-commit and push
 
 This creates a hands-off workflow: deploy contracts → submit governance proposal manually → CI detects the proposal ID and eventual execution timestamp automatically.
@@ -629,30 +629,41 @@ Copy `.env.example` to `.env` and fill in the required values.
 
 ## CI Integration
 
-### Composite Setup Action
+### Composite Actions
 
-`.github/actions/setup/action.yml` provides a reusable environment setup:
-1. Checkout with submodules
-2. Install Foundry (v1.8.1, with cache)
-3. Install Soldeer dependencies (with cache)
-4. Optionally install Yarn dependencies (with cache)
+`.github/actions/setup/action.yml` puts the toolchain in place. The caller checks the repository out first.
+1. Read the Foundry, Solar and solc versions from the `Makefile` (`FOUNDRY`, `SOLAR`, `SOLC`)
+2. Restore forge, both compilers and the Soldeer dependencies from a single cache
+3. On a cache miss only: install Foundry, run `forge soldeer install`, download the compilers, save the cache
+
+`.github/actions/fork-test/action.yml` runs a test command against a pinned mainnet block:
+1. Pin `FORK_BLOCK_NUMBER_MAINNET` to the newest finalized block rounded down to a multiple of 7200 (about one day)
+2. Restore the RPC responses already fetched at that block
+3. Run the command. If it fails, run it again on the latest block, so that a deployment newer than the pinned
+   block cannot fail a pull request
 
 ### CI Jobs (`.github/workflows/main.yml`)
 
-| Job | Trigger | Uses Deployment Framework? |
-|-----|---------|--------------------------|
-| **lint** | PRs, pushes (not schedule) | No |
-| **build** | PRs, pushes (not schedule) | No |
-| **unit-tests** | PRs, pushes (not schedule) | No |
-| **fork-tests** | All triggers | No (deploys from scratch) |
-| **smoke-tests** | All triggers | Yes (bootstraps DeployManager) |
-| **invariant-tests-ARM** | All triggers | No (deploys from scratch) |
+Runs on pull requests and on pushes to `main`, compiled with Solar. Changes limited to docs or JS do not start it.
+
+| Job | What it runs | Uses Deployment Framework? |
+|-----|--------------|--------------------------|
+| **build** | `forge fmt --check`, full Solar build, contract sizes with solc | No |
+| **unit-tests** | `test/unit/**` | No |
+| **fork-tests** | `test/fork/**` on the pinned block | No (deploys from scratch) |
+| **smoke-tests** | `test/smoke/**` on the pinned block | Yes (bootstraps DeployManager) |
+| **invariant-tests** | LidoARM and EthenaARM, `lite` profile | No (deploys from scratch) |
+
+### Nightly Jobs (`.github/workflows/nightly.yml`)
+
+Runs every day on `main` and on `workflow_dispatch`, compiled with solc. Unit, fork and smoke tests run again
+(fork and smoke on the latest block), then the full invariant campaigns and Medusa.
 
 ### Invariant Profile Selection
 
 Invariant test intensity is controlled by the `FOUNDRY_PROFILE` environment variable:
-- **`lite`** — Used on PRs and feature branch pushes (faster, fewer runs)
-- **`ci`** — Used on `main` pushes, scheduled runs, and `workflow_dispatch` (full runs, includes Medusa fuzzing for EthenaARM)
+- **`lite`** — Used by `main.yml`: pull requests and pushes to `main` (faster, fewer runs)
+- **`ci`** — Used by `nightly.yml`: scheduled runs and `workflow_dispatch` (full runs, includes Medusa fuzzing for EthenaARM)
 
 ---
 

@@ -192,7 +192,7 @@ contract Unit_EthenaAssetAdapter_Test is Test {
         adapter.requestRedeem(300 ether);
 
         // Respect the per-request delay before the next request.
-        vm.warp(block.timestamp + DELAY_REQUEST);
+        vm.warp(vm.getBlockTimestamp() + DELAY_REQUEST);
         vm.prank(arm);
         adapter.requestRedeem(200 ether);
 
@@ -213,7 +213,7 @@ contract Unit_EthenaAssetAdapter_Test is Test {
         adapter.requestRedeem(shares);
 
         // Wait out the sUSDe cooldown.
-        vm.warp(block.timestamp + COOLDOWN + 1);
+        vm.warp(vm.getBlockTimestamp() + COOLDOWN + 1);
 
         uint256 armUsdeBefore = usde.balanceOf(arm);
         vm.prank(arm);
@@ -236,11 +236,11 @@ contract Unit_EthenaAssetAdapter_Test is Test {
     function test_Redeem_MultipleRequests_FullDrain() public {
         vm.prank(arm);
         adapter.requestRedeem(300 ether);
-        vm.warp(block.timestamp + DELAY_REQUEST);
+        vm.warp(vm.getBlockTimestamp() + DELAY_REQUEST);
         vm.prank(arm);
         adapter.requestRedeem(200 ether);
 
-        vm.warp(block.timestamp + COOLDOWN + 1);
+        vm.warp(vm.getBlockTimestamp() + COOLDOWN + 1);
 
         uint256 armUsdeBefore = usde.balanceOf(arm);
         vm.prank(arm);
@@ -257,11 +257,11 @@ contract Unit_EthenaAssetAdapter_Test is Test {
 
         vm.prank(arm);
         adapter.requestRedeem(300 ether);
-        vm.warp(block.timestamp + DELAY_REQUEST);
+        vm.warp(vm.getBlockTimestamp() + DELAY_REQUEST);
         vm.prank(arm);
         adapter.requestRedeem(200 ether);
 
-        vm.warp(block.timestamp + COOLDOWN + 1);
+        vm.warp(vm.getBlockTimestamp() + COOLDOWN + 1);
 
         vm.prank(arm);
         adapter.redeem(300 ether);
@@ -279,11 +279,11 @@ contract Unit_EthenaAssetAdapter_Test is Test {
     function test_Redeem_RevertWhen_FirstRequestOvershoots() public {
         vm.prank(arm);
         adapter.requestRedeem(300 ether);
-        vm.warp(block.timestamp + DELAY_REQUEST);
+        vm.warp(vm.getBlockTimestamp() + DELAY_REQUEST);
         vm.prank(arm);
         adapter.requestRedeem(200 ether);
 
-        vm.warp(block.timestamp + COOLDOWN + 1);
+        vm.warp(vm.getBlockTimestamp() + COOLDOWN + 1);
 
         // 250 overshoots the first request (300) and is not a clean prefix sum.
         vm.prank(arm);
@@ -294,11 +294,11 @@ contract Unit_EthenaAssetAdapter_Test is Test {
     function test_Redeem_RevertWhen_BetweenRequests() public {
         vm.prank(arm);
         adapter.requestRedeem(300 ether);
-        vm.warp(block.timestamp + DELAY_REQUEST);
+        vm.warp(vm.getBlockTimestamp() + DELAY_REQUEST);
         vm.prank(arm);
         adapter.requestRedeem(200 ether);
 
-        vm.warp(block.timestamp + COOLDOWN + 1);
+        vm.warp(vm.getBlockTimestamp() + COOLDOWN + 1);
 
         // 400 lands between the request prefix sums (300 and 500).
         vm.prank(arm);

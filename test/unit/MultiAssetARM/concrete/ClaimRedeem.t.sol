@@ -18,7 +18,7 @@ abstract contract ClaimRedeem_Test is Unit_MultiAssetARM_Shared_Test {
         assertGe(arm.claimable(), 100e18, "queued frontier funded");
 
         uint256 aliceBefore = liquidity.balanceOf(alice);
-        vm.warp(block.timestamp + CLAIM_DELAY);
+        vm.warp(vm.getBlockTimestamp() + CLAIM_DELAY);
 
         vm.prank(alice);
         uint256 claimed = arm.claimRedeem(requestId);
