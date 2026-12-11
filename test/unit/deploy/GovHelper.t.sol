@@ -67,6 +67,43 @@ contract GovHelperTest is Test {
         harness.simulate(proposal);
     }
 
+    function test_simulate_activeProposalAlreadyVotedIsNotVotedAgain() public {
+        uint256 proposalId = GovHelper.id(proposal);
+        vm.mockCall(
+            Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.proposalSnapshot, (proposalId)), abi.encode(uint256(1))
+        );
+        // state() is read for the defeated check, then before voting, queuing, executing and the final check.
+        bytes[] memory states = new bytes[](5);
+        states[0] = abi.encode(IGovernance.ProposalState.Active);
+        states[1] = abi.encode(IGovernance.ProposalState.Active);
+        states[2] = abi.encode(IGovernance.ProposalState.Succeeded);
+        states[3] = abi.encode(IGovernance.ProposalState.Queued);
+        states[4] = abi.encode(IGovernance.ProposalState.Executed);
+        vm.mockCalls(Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.state, (proposalId)), states);
+
+        // The multisig voted on-chain before the fork block: a second vote would revert.
+        vm.mockCall(
+            Mainnet.GOVERNANCE,
+            abi.encodeCall(IGovernance.hasVoted, (proposalId, Mainnet.MULTISIG_5_OF_8)),
+            abi.encode(true)
+        );
+        vm.expectCall(Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.castVote, (proposalId, 1)), 0);
+        vm.mockCall(
+            Mainnet.GOVERNANCE,
+            abi.encodeCall(IGovernance.proposalDeadline, (proposalId)),
+            abi.encode(block.number + 100)
+        );
+        vm.mockCall(Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.queue, (proposalId)), "");
+        vm.expectCall(Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.queue, (proposalId)), 1);
+        vm.mockCall(
+            Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.proposalEta, (proposalId)), abi.encode(block.timestamp)
+        );
+        vm.mockCall(Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.execute, (proposalId)), "");
+        vm.expectCall(Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.execute, (proposalId)), 1);
+
+        harness.simulate(proposal);
+    }
+
     function test_simulate_canceledProposalStillReverts() public {
         _mockExistingProposal(GovHelper.id(proposal), IGovernance.ProposalState.Canceled);
 
@@ -97,6 +134,11 @@ contract GovHelperTest is Test {
         states[2] = abi.encode(IGovernance.ProposalState.Queued);
         states[3] = abi.encode(IGovernance.ProposalState.Executed);
         vm.mockCalls(Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.state, (replacementId)), states);
+        vm.mockCall(
+            Mainnet.GOVERNANCE,
+            abi.encodeCall(IGovernance.hasVoted, (replacementId, Mainnet.MULTISIG_5_OF_8)),
+            abi.encode(false)
+        );
         vm.mockCall(
             Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.castVote, (replacementId, 1)), abi.encode(uint256(100))
         );

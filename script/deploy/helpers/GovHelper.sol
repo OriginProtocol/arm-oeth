@@ -267,9 +267,11 @@ library GovHelper {
         // ===== Stage 3: Cast Vote =====
         if (state == IGovernance.ProposalState.Active) {
             log.info("Voting on proposal...");
-            // Cast a "For" vote (support = 1) as the governance multisig
-            vm.prank(govMultisig);
-            governance.castVote(proposalId, 1);
+            // Cast a "For" vote (support = 1) as the governance multisig, unless it has already voted on-chain
+            if (!governance.hasVoted(proposalId, govMultisig)) {
+                vm.prank(govMultisig);
+                governance.castVote(proposalId, 1);
+            }
 
             // Fast-forward past the voting period end
             vm.roll(governance.proposalDeadline(proposalId) + 20);
@@ -365,6 +367,12 @@ interface IGovernance {
     /// @dev Time between proposal creation and voting start.
     /// @return The voting delay in blocks
     function votingDelay() external view returns (uint256);
+
+    /// @notice Returns whether an account has already voted on a proposal.
+    /// @param proposalId The unique identifier of the proposal
+    /// @param account The voter to check
+    /// @return True if the account has cast a vote
+    function hasVoted(uint256 proposalId, address account) external view returns (bool);
 
     /// @notice Casts a vote on a proposal.
     /// @param proposalId The unique identifier of the proposal
