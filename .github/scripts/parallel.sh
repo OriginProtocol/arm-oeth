@@ -18,6 +18,18 @@ fi
 logs=$(mktemp -d "${RUNNER_TEMP:-/tmp}/parallel.XXXXXX") || exit 2
 names=()
 pids=()
+printed=0
+# On a stop, print what the commands not reported yet have written so far.
+on_stop() {
+  for (( j = printed; j < ${#names[@]}; j++ )); do
+    echo "::group::${names[$j]} (stopped)"
+    cat "$logs/$j.log" 2>/dev/null
+    echo "::endgroup::"
+  done
+  exit 1
+}
+trap on_stop INT TERM
+
 while [ $# -gt 0 ]; do
   i=${#names[@]}
   names+=("$1")
@@ -33,16 +45,6 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 
-on_stop() {
-  for i in "${!names[@]}"; do
-    echo "::group::${names[$i]} (stopped)"
-    cat "$logs/$i.log"
-    echo "::endgroup::"
-  done
-  exit 1
-}
-trap on_stop INT TERM
-
 failed=0
 for i in "${!names[@]}"; do
   code=0
@@ -55,5 +57,6 @@ for i in "${!names[@]}"; do
     echo "::error::${names[$i]} failed (exit code $code)"
     failed=1
   fi
+  printed=$(( i + 1 ))
 done
 exit "$failed"
