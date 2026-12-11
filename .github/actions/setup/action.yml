@@ -104,20 +104,26 @@ runs:
         WITH_SOLC: ${{ inputs.solc != 'false' && 'true' || '' }}
       run: |
         forge soldeer install
-        # Compiling only needs the Solidity sources: drop the git history, docs and JS of each dependency, and the
-        # lock file soldeer just wrote (ignored by git, read by nothing in CI).
+        # Compiling only needs the Solidity sources: drop the git history, docs and JS of each dependency.
         find dependencies -name .git -prune -exec rm -rf {} +
         find dependencies -type f ! -name '*.sol' -delete
         find dependencies -type d -empty -delete
-        rm -f soldeer.lock
-        # Download Solar (and solc) now, so they are part of the cache: forge installs the compiler named by --use
-        # to compile a one-line contract in a throwaway project.
+        # Download the compilers now, so they are part of the cache. The output goes to a throwaway directory.
         tmp=$(mktemp -d)
-        mkdir "$tmp/src"
-        echo 'pragma solidity >=0.8.0; contract Dummy {}' > "$tmp/src/Dummy.sol"
-        touch "$tmp/foundry.toml"
-        forge build --root "$tmp" --use "$SOLAR"
-        if [ -n "$WITH_SOLC" ]; then forge build --root "$tmp" --use "$SOLC"; fi
+        if [ -n "$WITH_SOLC" ]; then
+          # Unchanged from before the `solc` input existed: compile the contracts with both compilers, so a contract
+          # solc cannot compile already fails here (nightly, update-deployments and Contract Sizes on a cold cache).
+          forge build --use "$SOLAR" --skip 'test/**' --skip 'script/**' --out "$tmp/solar" --cache-path "$tmp/solar-cache"
+          forge build --use "$SOLC" --skip 'test/**' --skip 'script/**' --out "$tmp/solc" --cache-path "$tmp/solc-cache"
+        else
+          # Solar only: compiling a one-line contract in a throwaway project is enough to install it. The lock file
+          # soldeer just wrote is ignored by git and read by nothing in these jobs.
+          rm -f soldeer.lock
+          mkdir "$tmp/src"
+          echo 'pragma solidity >=0.8.0; contract Dummy {}' > "$tmp/src/Dummy.sol"
+          touch "$tmp/foundry.toml"
+          forge build --root "$tmp" --use "$SOLAR"
+        fi
         rm -rf "$tmp"
         # Keep forge (and cast when asked for): drop the other binaries of the release (anvil, chisel, foundryup, ...).
         find "$HOME/.foundry/bin" "$HOME/.foundry/versions" ! -type d ! -name forge ! -name "$KEEP" -delete
