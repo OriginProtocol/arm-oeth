@@ -10,9 +10,9 @@ unpegged so the ARM uses the vault exchange rate to value sUSDe.
 
 1. The ARM operator calls `requestBaseAssetRedeem(SUSDE, shares)`. The adapter
    requires USDe to be registered so the ARM will value the returned asset.
-   With zero cooldown, it rounds the underlying down to a whole USDC atomic
-   unit, withdraws that USDe into the adapter immediately and leaves the unused
-   sUSDe shares in the ARM. With a positive cooldown, it starts a native
+   With zero cooldown, it redeems the shares straight to the ARM in the same
+   transaction: nothing is pending, nothing is queued and there is nothing to
+   claim. With a positive cooldown, it starts a native
    `cooldownShares` for all the shares using a dedicated clone so later requests
    cannot reset it. The pending value is the cooled-down USDe rounded down to a
    USDC atomic unit.

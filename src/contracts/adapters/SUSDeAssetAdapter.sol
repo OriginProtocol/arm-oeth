@@ -89,31 +89,28 @@ contract SUSDeAssetAdapter is Initializable, IAssetAdapter {
         return susde.convertToShares(assets * USDE_SCALE);
     }
 
-    /// @notice Queues an immediate withdrawal or starts an isolated native cooldown.
+    /// @notice Redeems to the ARM immediately when Ethena has no cooldown, or queues an isolated native cooldown.
     /// @param shares Maximum amount to burn in 18-decimal sUSDe shares.
     /// @return sharesRequested Amount burned in 18-decimal sUSDe shares.
-    /// @return assetsExpected Gross pending value in 6-decimal USDC units.
+    /// @return assetsExpected Gross pending value in 6-decimal USDC units. Zero for an immediate redemption.
     function requestRedeem(uint256 shares) external onlyARM returns (uint256 sharesRequested, uint256 assetsExpected) {
         require(shares > 0, "Adapter: zero shares");
 
         (,,,,,,,, address usdeAdapter) = IARMBaseAssets(arm).baseAssetConfigs(address(usde));
         require(usdeAdapter != address(0), "Adapter: USDe not registered");
 
-        address unstaker;
+        // Without a cooldown the ARM gets its USDe in the same call: nothing is pending or queued.
         if (susde.cooldownDuration() == 0) {
-            assetsExpected = susde.previewRedeem(shares) / USDE_SCALE;
-            uint256 amount = assetsExpected * USDE_SCALE;
-            uint256 balance = usde.balanceOf(address(this));
-            sharesRequested = susde.withdraw(amount, address(this), arm);
-            require(usde.balanceOf(address(this)) - balance == amount, "Adapter: unstake mismatch");
-            require(sharesRequested <= shares, "Adapter: too many shares burned");
-        } else {
-            // The USDe returns to ARM inventory, so the cooldown takes the shares as given.
-            unstaker = Clones.clone(unstakerImplementation);
-            IERC20(address(susde)).safeTransferFrom(arm, unstaker, shares);
-            sharesRequested = shares;
-            assetsExpected = EthenaUnstaker(unstaker).requestUnstake(shares) / USDE_SCALE;
+            susde.redeem(shares, arm, arm);
+
+            return (shares, 0);
         }
+
+        // The USDe returns to ARM inventory, so the cooldown takes the shares as given.
+        address unstaker = Clones.clone(unstakerImplementation);
+        IERC20(address(susde)).safeTransferFrom(arm, unstaker, shares);
+        sharesRequested = shares;
+        assetsExpected = EthenaUnstaker(unstaker).requestUnstake(shares) / USDE_SCALE;
         require(assetsExpected > 0, "Adapter: amount too small");
 
         uint256 id = totalRequests++;
@@ -122,13 +119,13 @@ contract SUSDeAssetAdapter is Initializable, IAssetAdapter {
         emit RedeemRequested(id, sharesRequested, assetsExpected);
     }
 
-    /// @notice Checks whether a queued request, including a zero-day withdrawal, has reached its claim time.
+    /// @notice Checks whether a queued cooldown has reached its claim time.
     /// @param id Request ID.
     /// @return ready Whether the request can be included in a FIFO claim.
     function isClaimable(uint256 id) external view returns (bool ready) {
         Request storage request = requests[id];
         if (request.shares == 0) return false;
-        if (request.unstaker == address(0) || susde.cooldownDuration() == 0) return true;
+        if (susde.cooldownDuration() == 0) return true;
 
         return block.timestamp >= susde.cooldowns(request.unstaker).cooldownEnd;
     }
@@ -153,16 +150,14 @@ contract SUSDeAssetAdapter is Initializable, IAssetAdapter {
 
             sharesClaimed += request.shares;
             assetsExpected += request.assetsExpected;
-            uint256 usdeAmount = request.assetsExpected * USDE_SCALE;
             delete requests[cursor++];
 
-            if (request.unstaker != address(0)) {
-                // A cooldown pays the USDe fixed at request, including dust below 1e12 wei.
-                uint256 balance = usde.balanceOf(address(this));
-                EthenaUnstaker(request.unstaker).claimUnstake();
-                usdeAmount = usde.balanceOf(address(this)) - balance;
-                require(usdeAmount / USDE_SCALE == request.assetsExpected, "Adapter: unstake mismatch");
-            }
+            // A cooldown pays the USDe fixed at request, including dust below 1e12 wei.
+            uint256 balance = usde.balanceOf(address(this));
+            EthenaUnstaker(request.unstaker).claimUnstake();
+            uint256 usdeAmount = usde.balanceOf(address(this)) - balance;
+            require(usdeAmount / USDE_SCALE == request.assetsExpected, "Adapter: unstake mismatch");
+
             amount += usdeAmount;
         }
         require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");

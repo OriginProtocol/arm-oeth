@@ -185,8 +185,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         address newUSDeAdapter =
             _proxy(address(new USDeAssetAdapter(address(newArm), address(usde), address(usdc), address(minting))));
         newArm.addBaseAsset(address(usde), newUSDeAdapter, 0.998e36, 1e36, 0, 0, 0.999e36, true);
-        (uint256 shares,) = newArm.requestBaseAssetRedeem(address(susde), 80e18);
-        newArm.claimBaseAssetRedeem(address(susde), shares);
+        newArm.requestBaseAssetRedeem(address(susde), 80e18);
         assertEq(usde.balanceOf(address(newArm)), 100e18);
         assertEq(newArm.totalAssets(), nav);
     }
@@ -253,40 +252,40 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         arm.claimBaseAssetRedeem(address(usde), 100e18);
     }
 
-    function test_SUSDe_ZeroDay_ImmediateUnderlyingAndSameBlockClaim() public {
+    function test_SUSDe_ZeroDay_RedeemsToARMWithoutQueueing() public {
         susde.setCooldownDuration(0);
         susde.mint(address(arm), 80e18);
         uint256 nav = arm.totalAssets();
         (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(address(susde), 80e18);
         assertEq(shares, 80e18);
-        assertEq(expected, 100e6);
-        assertTrue(susdeAdapter.isClaimable(0));
-        assertEq(usde.balanceOf(address(susdeAdapter)), 100e18);
-        assertEq(arm.totalAssets(), nav);
-        (,, uint256 received) = arm.claimBaseAssetRedeem(address(susde), shares);
-        assertEq(received, 0);
+        assertEq(expected, 0);
+        assertEq(susdeAdapter.totalRequests(), 0);
+        assertEq(susde.balanceOf(address(arm)), 0);
+        assertEq(usde.balanceOf(address(susdeAdapter)), 0);
         assertEq(usde.balanceOf(address(arm)), 100e18);
+        (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(address(susde));
+        assertEq(pending, 0);
         assertEq(arm.totalAssets(), nav);
     }
 
-    function test_SUSDe_CooldownDisabled_ClaimsNativeAndZeroDayRequestsInFIFO() public {
+    function test_SUSDe_CooldownDisabled_ClaimsNativeAndRedeemsNewRequestsImmediately() public {
         susde.mint(address(arm), 160e18);
         arm.requestBaseAssetRedeem(address(susde), 80e18);
         assertFalse(susdeAdapter.isClaimable(0));
         susde.setCooldownDuration(0);
         arm.requestBaseAssetRedeem(address(susde), 80e18);
+        assertEq(susdeAdapter.totalRequests(), 1);
+        assertEq(usde.balanceOf(address(arm)), 100e18);
         assertTrue(susdeAdapter.isClaimable(0));
-        assertTrue(susdeAdapter.isClaimable(1));
         vm.expectRevert("Adapter: invalid redeem amount");
-        arm.claimBaseAssetRedeem(address(susde), 120e18);
+        arm.claimBaseAssetRedeem(address(susde), 40e18);
         assertEq(susdeAdapter.nextPendingIndex(), 0);
-        assertEq(usde.balanceOf(address(arm)), 0);
-        (uint256 claimed, uint256 expected, uint256 received) = arm.claimBaseAssetRedeem(address(susde), 160e18);
-        assertEq(claimed, 160e18);
-        assertEq(expected, 200e6);
+        (uint256 claimed, uint256 expected, uint256 received) = arm.claimBaseAssetRedeem(address(susde), 80e18);
+        assertEq(claimed, 80e18);
+        assertEq(expected, 100e6);
         assertEq(received, 0);
         assertEq(usde.balanceOf(address(arm)), 200e18);
-        assertEq(susdeAdapter.nextPendingIndex(), 2);
+        assertEq(susdeAdapter.nextPendingIndex(), 1);
     }
 
     function test_SUSDe_ParallelCooldowns_DoNotResetEarlierRequest() public {
@@ -302,12 +301,11 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         arm.claimBaseAssetRedeem(address(susde), 80e18);
     }
 
-    function test_SUSDe_ZeroToPositiveCooldown_PreservesReadyRequest() public {
-        susde.setCooldownDuration(0);
+    function test_SUSDe_Cooldown_FreezesExpectedAtRequest() public {
         susde.mint(address(arm), 80e18);
         arm.requestBaseAssetRedeem(address(susde), 80e18);
-        susde.setCooldownDuration(7 days);
         susde.setRate(2e18);
+        vm.warp(block.timestamp + 7 days);
         (, uint256 expected,) = arm.claimBaseAssetRedeem(address(susde), 80e18);
         assertEq(expected, 100e6); // Frozen at request time, independent of later exchange rates.
     }
@@ -638,8 +636,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         susde.mint(address(arm), 12_000_000e18);
         (uint256 requested, uint256 expected) = arm.requestBaseAssetRedeem(address(susde), 12_000_000e18);
         assertEq(requested, 12_000_000e18);
-        assertEq(expected, 15_000_000e6);
-        arm.claimBaseAssetRedeem(address(susde), requested);
+        assertEq(expected, 0);
         assertEq(usde.balanceOf(address(arm)), 15_000_000e18);
     }
 
@@ -682,10 +679,8 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         susde.setCooldownDuration(0);
         susde.mint(address(arm), 80e18);
         uint256 beforeAssets = arm.totalAssets();
-        (uint256 shares, uint256 gross) = arm.requestBaseAssetRedeem(address(susde), 80e18);
-        assertEq(gross, 100e6);
-        assertEq(arm.totalAssets(), beforeAssets);
-        arm.claimBaseAssetRedeem(address(susde), shares);
+        (, uint256 gross) = arm.requestBaseAssetRedeem(address(susde), 80e18);
+        assertEq(gross, 0);
         assertEq(arm.totalAssets(), beforeAssets + 0.1e6);
     }
 
