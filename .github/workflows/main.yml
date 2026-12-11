@@ -101,6 +101,8 @@ jobs:
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              CONCRETE TESTS                                  ║
   # ╚══════════════════════════════════════════════════════════════════════════════╝
+  # The unit tests run on two machines: the fuzz tests (most of the time) and everything else under test/unit. The
+  # second job excludes the first one's pattern instead of listing folders, so a new folder cannot be left out.
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
@@ -112,8 +114,24 @@ jobs:
           solc: 'false'
           build: unit
 
-      - name: Run unit tests
-        run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/unit/**'
+      - name: Run unit tests (all but fuzz)
+        run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/unit/**' --nmp 'test/unit/**/fuzz/**'
+
+      - *save-build
+
+  unit-fuzz-tests:
+    name: Unit Tests (fuzz)
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          solc: 'false'
+          build: unit-fuzz
+
+      - name: Run unit tests (fuzz)
+        run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/unit/**/fuzz/**'
 
       - *save-build
 
