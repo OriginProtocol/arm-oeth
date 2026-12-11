@@ -327,7 +327,9 @@ authorization where required). The AWS image workflow reads it from the
 
 ### Running actions locally
 
-Every action remains directly executable as a hardhat task on your dev machine:
+The `setPrices*` actions are registered in the Talos runner image. Use
+"Run now" in Talos for manual pricing runs. Other actions are directly
+executable as Hardhat tasks on your dev machine:
 
 ```bash
 pnpm hardhat allocateLido --network mainnet

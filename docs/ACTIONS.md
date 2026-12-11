@@ -13,6 +13,9 @@ runner works.
 
 Cron times are UTC. Enable state is managed in the database, not here.
 
+The Talos runner image registers the `setPrices*` actions for scheduled runs
+and "Run now". Use Talos to run these actions manually.
+
 The mainnet `setPrices*` actions use `--amount` as an explicit override for the
 DEX swap amount when fetching the reference price quote. This is separate from `--buy-amount` and
 `--sell-amount`, which set the buy-side liquidity-asset and sell-side base-asset

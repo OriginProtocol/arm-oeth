@@ -12,7 +12,6 @@ const {
   swapLido,
   lidoWithdrawStatus,
 } = require("./lido");
-const { setPrices } = require("./armPrices");
 const { allocate, collectFees, setARMBuffer } = require("./admin");
 const { claimMerklRewards, collectMorphoRewards } = require("./rewards");
 const { requestLidoWithdrawals, claimLidoWithdrawals } = require("./lidoQueue");
@@ -58,8 +57,6 @@ const {
 const { upgradeProxy } = require("./proxy");
 const { setOperator } = require("./governance");
 const { tenderlySync, tenderlyUpload } = require("./tenderly");
-
-const log = require("../utils/logger")("task");
 
 subtask(
   "swap",
@@ -580,164 +577,6 @@ task("setTotalAssetsCap").setAction(async (_, __, runSuper) => {
 
 // Lido
 
-subtask("setPrices", "Update an ARM's swap prices")
-  .addOptionalParam(
-    "arm",
-    "The name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
-    "Lido",
-    types.string,
-  )
-  .addOptionalParam(
-    "amount",
-    "Swap quantity used for 1Inch pricing",
-    100,
-    types.int,
-  )
-  .addOptionalParam(
-    "buyPrice",
-    "The buy price if not using the midPrice.",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "midPrice",
-    "The middle of the buy and sell prices.",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "minSellPrice",
-    "The min sell price when pricing off market. eg 1Inch, Kyber or Curve",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "maxSellPrice",
-    "The max sell price when pricing off market. eg 1Inch, Kyber or Curve",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "maxBuyPrice",
-    "The max buy price when pricing off market. eg 1Inch, Kyber or Curve",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "minBuyPrice",
-    "The min buy price when pricing off market. eg 1Inch, Kyber or Curve",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "sellPrice",
-    "The sell price if not using the midPrice.",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "base",
-    "Base asset symbol to price. eg STETH, WSTETH, EETH, WEETH, SUSDE, OETH, WOETH or OS",
-    undefined,
-    types.string,
-  )
-  .addOptionalParam(
-    "buyAmount",
-    "Liquidity asset amount the ARM can sell at the buy price before the cap resets",
-    undefined,
-    types.string,
-  )
-  .addOptionalParam(
-    "sellAmount",
-    "Base asset amount the ARM can sell at the sell price before the cap resets",
-    undefined,
-    types.string,
-  )
-  .addOptionalParam(
-    "fee",
-    "ARM swap fee in basis points if using mid price",
-    1,
-    types.float,
-  )
-  .addOptionalParam(
-    "offset",
-    "Adds extra basis points to the discount if using the mid price. A positive number will lower the prices. A negative number will increase the prices.",
-    0,
-    types.float,
-  )
-  .addOptionalParam(
-    "tolerance",
-    "Allowed difference in basis points. eg 1 = 0.0001%",
-    0.1,
-    types.float,
-  )
-  .addOptionalParam(
-    "curve",
-    "Set prices off the current Curve prices",
-    undefined,
-    types.boolean,
-  )
-  .addOptionalParam(
-    "inch",
-    "Set prices off the current 1Inch prices",
-    undefined,
-    types.boolean,
-  )
-  .addOptionalParam(
-    "kyber",
-    "Set prices off the current Kyber prices",
-    undefined,
-    types.boolean,
-  )
-  .addOptionalParam(
-    "priceOffset",
-    "Offset the 1Inch/Kyber/Curve buyPrice by `--offset` amount in basis points",
-    undefined,
-    types.boolean,
-  )
-  .addOptionalParam(
-    "dryrun",
-    "Do not call setPrices. Just log the computed prices.",
-    false,
-    types.boolean,
-  )
-  .addOptionalParam(
-    "wrapped",
-    "Adjust market prices by the adapter conversion rate. Defaults to true for non-pegged base assets.",
-    undefined,
-    types.boolean,
-  )
-  .setAction(async (taskArgs) => {
-    const signer = await getSigner();
-
-    const armContract = await resolveArmContract(taskArgs.arm);
-
-    const activeMarketAddress = await armContract.activeMarket();
-    log(`Active lending market: ${activeMarketAddress}`);
-
-    // Get the MorphoMarketWrapper contract
-    const market =
-      // Ethena uses Aave, not Morpho
-      activeMarketAddress === ethers.ZeroAddress || taskArgs.arm === "Ethena"
-        ? undefined
-        : await hre.ethers.getContractAt(
-            ["function market() external view returns (address)"],
-            activeMarketAddress,
-            signer,
-          );
-
-    await setPrices({
-      ...taskArgs,
-      signer,
-      arm: armContract,
-      armName: taskArgs.arm,
-      market,
-    });
-  });
-task("setPrices").setAction(async (_, __, runSuper) => {
-  return runSuper();
-});
-
 subtask(
   "requestLidoWithdraws",
   "Request withdrawals from the Lido withdrawal queue",
@@ -861,14 +700,26 @@ task("collectFees").setAction(async (_, __, runSuper) => {
 subtask("collectRewards", "Collect rewards")
   .addParam(
     "arm",
-    "The name of the ARM to collect rewards for. eg Lido or EtherFi",
+    "The ARM to collect rewards for: Lido, EtherFi, or USDC",
     undefined,
     types.string,
   )
-  .setAction(async ({ arm }) => {
+  .addOptionalParam(
+    "tokens",
+    "Comma-separated reward token addresses (required for USDC)",
+    undefined,
+    types.string,
+  )
+  .addOptionalParam(
+    "market",
+    "USDC Morpho wrapper address (defaults to the active market)",
+    undefined,
+    types.string,
+  )
+  .setAction(async ({ arm, tokens, market }) => {
     const signer = await getSigner();
 
-    await collectMorphoRewards({ arm, signer });
+    await collectMorphoRewards({ arm, tokens, market, signer });
   });
 task("collectRewards").setAction(async (_, __, runSuper) => {
   return runSuper();
