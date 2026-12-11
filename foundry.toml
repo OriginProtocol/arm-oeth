@@ -19,6 +19,10 @@ optimizer_runs = 200
 solc = "0.8.36"
 evm_version = "cancun"
 ffi = true
+# Smoke tests replay every pending deployment script on a mainnet fork in setUp(), which costs
+# more than one mainnet block of gas (60M). Recent Forge versions cap a test's gas at the forked
+# block gas limit, so setUp() runs out of gas unless that cap is lifted.
+disable_block_gas_limit = true
 
 # About remappings: 
 # - @pendle-sy use a different version of oz contracts than the one used in the rest of the project.
