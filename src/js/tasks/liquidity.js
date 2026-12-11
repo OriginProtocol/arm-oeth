@@ -4,13 +4,7 @@ const utc = require("dayjs/plugin/utc");
 
 const { getBlock } = require("../utils/block");
 const { resolveArmContract } = require("../utils/addressParser");
-const { logWithdrawalRequests } = require("../utils/etherFi");
-const {
-  logArmPrices,
-  log1InchPrices,
-  logKyberPrices,
-  logWrappedEtherFiPrices,
-} = require("./markets");
+const { logArmPrices, log1InchPrices, logKyberPrices } = require("./markets");
 const { getMerklRewards } = require("../utils/merkl");
 const { convertToAsset } = require("../utils/pricing");
 const { logTxDetails } = require("../utils/txLogger");
@@ -123,10 +117,6 @@ const snap = async ({
       base,
     });
 
-  if (arm === "EtherFi") {
-    await logWithdrawalRequests({ blockTag });
-  }
-
   await logWithdrawalQueue(
     armContract,
     blockTag,
@@ -171,15 +161,13 @@ const logSnapForBase = async ({
   const pair =
     arm === "Lido"
       ? `${baseContext.baseSymbol}/WETH`
-      : arm === "EtherFi"
-        ? `${baseContext.baseSymbol}/WETH`
-        : arm === "Ethena"
-          ? `${baseContext.baseSymbol}/USDe`
-          : arm === "USDC"
-            ? `${baseContext.baseSymbol}/USDC`
-            : arm == "Origin" && chainId === 146
-              ? `${baseContext.baseSymbol}/wS`
-              : `${baseContext.baseSymbol}/WETH`;
+      : arm === "Ethena"
+        ? `${baseContext.baseSymbol}/USDe`
+        : arm === "USDC"
+          ? `${baseContext.baseSymbol}/USDC`
+          : arm == "Origin" && chainId === 146
+            ? `${baseContext.baseSymbol}/wS`
+            : `${baseContext.baseSymbol}/WETH`;
   const armPrices = await logArmPrices(
     { block, blockTag, gas, days, pair, ...baseContext },
     armContract,
@@ -225,10 +213,6 @@ const logSnapForBase = async ({
       },
       armPrices,
     );
-
-    if (arm === "EtherFi") {
-      await logWrappedEtherFiPrices({ amount, armPrices });
-    }
   }
 
   if (kyber && chainId !== 146) {

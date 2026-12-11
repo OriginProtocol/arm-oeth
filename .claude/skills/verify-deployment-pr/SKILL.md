@@ -118,9 +118,8 @@ confidence (High/Med/Low). Absence of evidence is ⚠️/❌, never ✅.
 - Compare them, positionally, to the on-chain values. **Preferred:** read the contract's public
   immutable getters on the impl address and compare to the resolved constant —
   `cast call <impl> "<getter>()(address|uint256|int256)"` (with `ETH_RPC_URL` exported; see Notes).
-  e.g. for LidoARM: `steth()`, `weth()`, `lidoWithdrawalQueue()`, `claimDelay()`,
-  `minSharesToRedeem()`, `allocateThreshold()`; EtherFiARM adds `eeth()`, `etherfiWithdrawalQueue()`,
-  `etherfiWithdrawalNFT()`; EthenaARM has `usde()`, `susde()`. Numeric literals compare directly
+  For the WETH ARM's `MultiAssetARM` implementation, use `liquidityAsset()`, `claimDelay()`,
+  `minSharesToRedeem()`, and `allocateThreshold()`. Numeric literals compare directly
   (`10 minutes`→`600`, `1e7`→`10000000`, `1e18`, `100e18`). The immutables live in the impl bytecode,
   so read them on the **impl** address. (Fallback: the explorer's "Constructor Arguments" — but
   Etherscan's v1 `getsourcecode` API is deprecated and now returns an error string, so prefer getters.)

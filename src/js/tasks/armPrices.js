@@ -36,14 +36,13 @@ const scaleTo18 = (value, decimals) => value * 10n ** BigInt(18 - decimals);
  *
  * @param {*} options
  * signer - ethers signer to send transactions
- * arm - name of the ARM. eg Lido, EtherFi, Ethena, OETH
+ * arm - name of the ARM. eg Lido, Ethena, OETH
  * fee - basis points from mid price or spread if using offset
  * tolerance - basis points difference between current and target prices to trigger an update
  * buyPrice - target buy price (optional if midPrice or market data is provided)
  * sellPrice - target sell price (optional if midPrice or market data is provided)
  * midPrice - reference mid price to calculate buy/sell prices from (optional if buy/sell prices are provided)
  * curve/inch/kyber - whether to use Curve/1Inch/Kyber for reference prices
- * market - Ethers contract of the ARM's active lending market. Only used for Morpho markets
  * offset - price offset in basis points to add to the reference buy price when calculating target prices
  * dynamicOffset - if true, scale the offset from 0 to the DEX spread based on distance from cross price
  * dynamicOffsetFullSpreadPrice - price where dynamic offset reaches 100% of the DEX spread
@@ -57,7 +56,7 @@ const scaleTo18 = (value, decimals) => value * 10n ** BigInt(18 - decimals);
  * @returns
  */
 const setPrices = async (options) => {
-  let {
+  const {
     signer,
     arm,
     fee,
@@ -73,7 +72,6 @@ const setPrices = async (options) => {
     curve,
     inch,
     kyber,
-    market,
     priceOffset,
     dryrun,
     base,
@@ -319,42 +317,11 @@ const setPrices = async (options) => {
       log(`target buy price   : ${formatUnits(targetBuyPrice, 36)}`);
     }
 
-    // 2.3 If no min/max prices are provided, calculate them based on the current lending market APY
-    if ((!minBuyPrice || !maxBuyPrice) && market) {
-      log(
-        `\nCalculating min/max buying prices based on current lending market APY:`,
-      );
-      const currentApyLending = await getLendingMarketAPY(market);
-      log(
-        `Current lending APY: ${Number(
-          formatUnits(100n * BigInt(currentApyLending), 18),
-        ).toFixed(4)}%`,
-      );
-
-      if (!minBuyPrice) {
-        minBuyPrice = formatUnits(
-          calculateMinBuyingPrice(currentApyLending),
-          36,
-        );
-        log(`min buying price   : ${minBuyPrice}`);
-
-        if (!maxBuyPrice) {
-          maxBuyPrice = Number(
-            formatUnits(
-              calculateMaxBuyingPrice(referencePrices.midPrice, minBuyPrice),
-              36,
-            ),
-          );
-          log(`max buying price   : ${maxBuyPrice}`);
-        }
-      }
-    }
-
-    // 2.4 Adjust target buy price based on min/max limits
+    // 2.3 Adjust target buy price based on min/max limits
     buyPriceWasCappedAtMax = exceedsMaxBuyPrice(targetBuyPrice, maxBuyPrice);
     targetBuyPrice = rangeBuyPrice(targetBuyPrice, minBuyPrice, maxBuyPrice);
 
-    // 2.5 Adjust target buy price based on cross price
+    // 2.4 Adjust target buy price based on cross price
     const crossPrice = config.crossPrice;
     log(`\nAdjusting target prices based on cross price:`);
     log(`cross price        : ${formatUnits(crossPrice, 36)}`);
@@ -371,7 +338,7 @@ const setPrices = async (options) => {
       targetBuyPrice = crossPrice - 1n;
     }
 
-    // 2.6 For offset pricing, preserve the configured spread from the final
+    // 2.5 For offset pricing, preserve the configured spread from the final
     // adjusted buy price rather than from the original unconstrained price.
     if (offsetSellSpread !== undefined) {
       targetSellPrice = targetBuyPrice + offsetSellSpread;
@@ -383,7 +350,7 @@ const setPrices = async (options) => {
       );
     }
 
-    // 2.7 Adjust target sell price based on min/max limits
+    // 2.6 Adjust target sell price based on min/max limits
     sellPriceWasFlooredAtMin = fallsBelowMinSellPrice(
       targetSellPrice,
       minSellPrice,
@@ -394,7 +361,7 @@ const setPrices = async (options) => {
       maxSellPrice,
     );
 
-    // 2.8 Adjust target sell price based on cross price
+    // 2.7 Adjust target sell price based on cross price
     if (targetSellPrice < crossPrice) {
       log(
         `target sell price ${formatUnits(
@@ -493,101 +460,6 @@ const setPrices = async (options) => {
       )} basis points`,
     );
   }
-};
-
-/**
- * Get the current APY from the ARM's active lending market
- */
-const getLendingMarketAPY = async (market) => {
-  if (!market) return 0n;
-  // Get the underlying Morpho market address
-  const underlyingMorphoMarket = await market.market();
-
-  const query = `query {
-    vaultByAddress(
-      address: "${underlyingMorphoMarket}"
-      chainId: 1
-    ) {
-      state {
-        avgNetApy(lookback: SEVEN_DAYS)
-      }
-    }
-  }`;
-
-  // TODO: Make sure it can work for non-Silo markets later
-  const response = await fetch(`https://api.morpho.org/graphql`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Accept-Encoding": "identity",
-    },
-    body: JSON.stringify({
-      query,
-    }),
-  });
-  const data = await response.json();
-
-  // APR scaled to 1e6
-  const apr = Number(
-    (1000000n *
-      BigInt(Math.floor(data.data.vaultByAddress.state.avgNetApy * 1e18))) /
-      BigInt(1e18),
-  );
-  log(
-    `Current lending APR: ${Number(formatUnits(100n * BigInt(apr), 6)).toFixed(
-      4,
-    )}%`,
-  );
-
-  const dailyRate = apr / 365 / 1000000;
-  const apy = Math.pow(1 + dailyRate, 365) - 1;
-
-  // Scale back to 18 decimals
-  return parseUnits(apy.toString(), 18);
-};
-
-/**
- * Calculate minimum buying price based on APY
- *  Formula: 1/(1+apy) ^ (1 / (365 / 15))
- *  Where 15 is the number of days in the holding period
- */
-const calculateMinBuyingPrice = (lendingAPY) => {
-  // Scale BN to decimal to make calculations easier
-  const apyNumber = Number(formatUnits(lendingAPY, 18));
-
-  const daysPeriod = 15;
-  const exponent = daysPeriod / 365;
-
-  // 1/(1+apy) ^ (1 / (365 / 15))
-  const minPrice = 1 / Math.pow(1 + apyNumber, exponent);
-
-  // Convert back to 36 decimals for ARM pricing
-  const minPriceScaled = parseUnits(minPrice.toString(), 36);
-
-  // Ensure we don't go below a reasonable minimum (0.99)
-  const minAllowed = parseUnits("0.99", 36);
-  return minPriceScaled > minAllowed ? minPriceScaled : minAllowed;
-};
-
-const calculateMaxBuyingPrice = (marketPrice, minBuyingPrice) => {
-  // Scale market price to 36 decimals for ARM pricing
-  const marketPriceScaled = marketPrice * parseUnits("1", 18);
-
-  // Add a small premium to market price (0.1 basis points = 0.001%)
-  const premium = (marketPriceScaled * 1n) / 100000n; // 0.001%
-  const maxPrice = marketPriceScaled + premium;
-
-  minBuyingPrice = parseUnits(minBuyingPrice.toString(), 36);
-  // Ensure it doesn't exceed the minimum buying price
-  // The max buying price must be below minBuyingPrice to maintain profitability
-  log(
-    `max buying price     ${formatUnits(maxPrice, 36)} is ${
-      maxPrice < minBuyingPrice ? "below" : "above or equal to"
-    } min buying price ${formatUnits(minBuyingPrice, 36)} so will use ${
-      maxPrice < minBuyingPrice ? "max buying price" : "min buying price"
-    }`,
-  );
-  return maxPrice < minBuyingPrice ? maxPrice : minBuyingPrice;
 };
 
 module.exports = {
