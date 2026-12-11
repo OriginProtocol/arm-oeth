@@ -174,7 +174,8 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
             : bytes4(0xffffffff);
     }
 
-    /// @notice True only when Ethena has consumed this non-zero nonce. Unexpected failures propagate.
+    /// @notice True only when Ethena has consumed this non-zero nonce.
+    /// @dev Ethena's verifyNonce only reverts with InvalidNonce. Any other failure reads as not executed.
     /// @param requestId Queued redemption whose authorized nonce is checked.
     /// @return Whether the order nonce was consumed.
     function orderExecuted(uint256 requestId) public view returns (bool) {
@@ -184,12 +185,7 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         try minting.verifyNonce(address(this), request.nonce) returns (uint128, uint256, uint256) {
             return false;
         } catch (bytes memory reason) {
-            if (keccak256(reason) == keccak256(abi.encodeWithSelector(IEthenaMinting.InvalidNonce.selector))) {
-                return true;
-            }
-            assembly ("memory-safe") {
-                revert(add(reason, 32), mload(reason))
-            }
+            return bytes4(reason) == IEthenaMinting.InvalidNonce.selector;
         }
     }
 

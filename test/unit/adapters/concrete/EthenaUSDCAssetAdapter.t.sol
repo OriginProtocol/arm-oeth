@@ -438,12 +438,12 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(usde.balanceOf(address(usdeAdapter)), 100e18);
     }
 
-    function test_NonceCheck_PropagatesUnexpectedFailure() public {
+    function test_NonceCheck_UnexpectedFailureIsNotExecuted() public {
         usde.mint(address(arm), 100e18);
         arm.requestBaseAssetRedeem(address(usde), 100e18);
         usdeAdapter.authorizeOrder(0, _order(usdeAdapter, 100e18, 100e6, 1));
         minting.setFailNonceCheck(true);
-        vm.expectRevert("Minting: unavailable");
+        vm.expectRevert("Adapter: order not executed");
         arm.claimBaseAssetRedeem(address(usde), 100e18);
     }
 
