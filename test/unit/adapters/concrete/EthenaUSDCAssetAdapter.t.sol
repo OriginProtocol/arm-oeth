@@ -14,6 +14,8 @@ import {MockStakedUSDe} from "../mocks/MockStakedUSDe.sol";
 import {MockEthenaMinting} from "../mocks/MockEthenaMinting.sol";
 
 contract Unit_EthenaUSDCAssetAdapter_Test is Test {
+    uint256 internal constant UNWIND_CLAIM_FLAG = 1 << 255;
+
     enum SettlementFailure {
         Paused,
         WhitelistRevoked,
@@ -114,7 +116,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         bytes32 headHash = minting.hashOrder(head);
         usdeAdapter.authorizeOrder(0, head);
         _settle(usdeAdapter, 1, 200e18, 199.9e6);
-        uint256 headCommand = usdeAdapter.encodeUnwindClaim(0, headHash);
+        uint256 headCommand = UNWIND_CLAIM_FLAG | 0;
 
         address operator = makeAddr("ARM operator");
         arm.setOperator(operator);
@@ -126,12 +128,8 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         usdeAdapter.redeem(headCommand);
 
         vm.startPrank(operator);
-        uint256 staleCommand = usdeAdapter.encodeUnwindClaim(1, headHash);
-        vm.expectRevert("Adapter: head or order changed");
-        arm.claimBaseAssetRedeem(address(usde), staleCommand);
-        staleCommand = usdeAdapter.encodeUnwindClaim(0, bytes32(0));
-        vm.expectRevert("Adapter: head or order changed");
-        arm.claimBaseAssetRedeem(address(usde), staleCommand);
+        vm.expectRevert("Adapter: head changed");
+        arm.claimBaseAssetRedeem(address(usde), UNWIND_CLAIM_FLAG | 1);
         vm.expectRevert("Adapter: order not executed");
         arm.claimBaseAssetRedeem(address(usde), 300e18);
 
@@ -147,10 +145,8 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         assertFalse(usdeAdapter.isValidSignature(headHash, "") == IERC1271.isValidSignature.selector);
         assertTrue(usdeAdapter.reservedNonces(1));
 
-        (, bytes32 tailHash,,) = usdeAdapter.requests(1);
-        uint256 tailCommand = usdeAdapter.encodeUnwindClaim(1, tailHash);
         vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
-        arm.claimBaseAssetRedeem(address(usde), tailCommand);
+        arm.claimBaseAssetRedeem(address(usde), UNWIND_CLAIM_FLAG | 1);
         (,, uint256 received) = arm.claimBaseAssetRedeem(address(usde), 200e18);
         assertEq(received, 199.9e6);
         vm.stopPrank();

@@ -116,7 +116,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(Proxy(payable(address(arm))).implementation(), existingImplementation);
         address operator = arm.operator();
         USDeAssetAdapter adapter = USDeAssetAdapter(resolver.resolve("USDC_ARM_USDE_ADAPTER"));
-        uint256 command = adapter.encodeUnwindClaim(0, bytes32(0));
+        uint256 command = (1 << 255) | adapter.nextPendingIndex();
         deal(Mainnet.USDE, address(arm), 1_000e18);
         vm.startPrank(operator);
         arm.requestBaseAssetRedeem(Mainnet.USDE, 1_000e18);
