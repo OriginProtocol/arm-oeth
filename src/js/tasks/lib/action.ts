@@ -22,6 +22,7 @@ export interface ActionContext {
 export interface ActionConfig {
   name: string;
   description: string;
+  talosOnly?: boolean;
   chains?: number[];
   params?: (t: ConfigurableTaskDefinition) => void;
   run: (ctx: ActionContext) => Promise<void>;
@@ -92,6 +93,8 @@ export function createActionHandler(
 }
 
 export function action(config: ActionConfig) {
+  if (config.talosOnly && process.env.TALOS_RUNNER !== "true") return;
+
   const handler = createActionHandler(config);
 
   const definition = subtask(config.name, config.description);
