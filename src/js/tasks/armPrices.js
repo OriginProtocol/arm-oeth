@@ -50,6 +50,8 @@ const scaleTo18 = (value, decimals) => value * 10n ** BigInt(18 - decimals);
  * dryrun - if true, will not actually call setPrices on the ARM, just log the target prices
  * base - base asset symbol. eg STETH, WSTETH, EETH, WEETH, SUSDE, OETH, WOETH, OS
  * wrapped - adjust market prices by the adapter conversion rate
+ * liquidityQuoteAmount - optional DEX buy-side amount in liquidity-token units; amount remains the base-token sell-side amount
+ * minQuoteAmount - optional floor in token units for automatically sized two-sided quotes
  * buyCapToleranceBps - optional, share of the buy liquidity limit (2500 = 25%) that must be consumed before the limit alone triggers an update
  * @returns
  */
@@ -92,13 +94,20 @@ const setPrices = async (options) => {
     wrapped !== undefined ? wrapped : !config.peggedToLiquidityAsset;
   // Base asset decimals used to scale aggregator quote amounts. Legacy ARM
   // configs don't expose baseAssetDecimals as all their assets are 18 decimals.
-  const baseDecimals = Number(config.baseAssetDecimals ?? 18);
+  const baseDecimals = Number(
+    config.baseAssetDecimals ??
+      (await new Contract(
+        baseAddress,
+        ["function decimals() view returns (uint8)"],
+        signer,
+      ).decimals({ blockTag: options.blockTag })),
+  );
   const liquidityDecimals = Number(
     await new Contract(
       liquidityAddress,
       ["function decimals() view returns (uint8)"],
       signer,
-    ).decimals(),
+    ).decimals({ blockTag: options.blockTag }),
   );
 
   log(`Getting current ARM prices:`);
@@ -151,6 +160,7 @@ const setPrices = async (options) => {
 
       const dexAmount = resolveDexQuoteAmount({
         amount: options.amount,
+        minQuoteAmount: options.minQuoteAmount,
         liquidityAssets: reserves?.liquidityAssets ?? reserves?.[0],
         baseAssetReserve: reserves?.baseAssetReserve ?? reserves?.[1],
         buyLiquidity: parseSwapCap(buyAmount, liquidityDecimals),
@@ -160,7 +170,7 @@ const setPrices = async (options) => {
       });
       if (options.amount === undefined || options.amount === null) {
         log(
-          `Using ${dexAmount} as the DEX quote amount based on available reserves and price liquidity`,
+          `Using ${dexAmount} as the DEX quote amount from reserves, price liquidity, and any quote minimum`,
         );
       }
 
@@ -174,6 +184,7 @@ const setPrices = async (options) => {
             1,
             baseDecimals,
             liquidityDecimals,
+            options.liquidityQuoteAmount ?? dexAmount,
           )
         : kyber
           ? // 2.1.c Or from Kyber if specified
@@ -182,6 +193,7 @@ const setPrices = async (options) => {
               assets,
               baseDecimals,
               liquidityDecimals,
+              options.liquidityQuoteAmount ?? dexAmount,
             )
           : // 2.1.d Or from Curve if specified
             await getCurvePrices({
@@ -200,7 +212,7 @@ const setPrices = async (options) => {
             ? await convertToAsset(baseAddress, dexAmount, signer)
             : await (
                 await adapterContract(config.adapter, signer)
-              ).convertToAssets(amountIn);
+              ).convertToAssets(amountIn, { blockTag: options.blockTag });
         const convertedDecimals =
           config.adapter === ZeroAddress ? 18 : liquidityDecimals;
         const wrapPrice =

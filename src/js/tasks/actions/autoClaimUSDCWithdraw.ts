@@ -2,42 +2,52 @@ import { ethers } from "ethers";
 import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
-import { claimPaxosWithdrawals } from "../paxosQueue";
-import { runForBases } from "../../utils/priceActionUtils";
+import {
+  DEFAULT_USDC_WITHDRAW_BASES,
+  claimUSDCWithdrawals,
+  runUSDCWithdrawalForBases,
+} from "../usdcQueue";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "autoClaimUSDCWithdraw",
-  description: "Claim USDC settled by Paxos redemptions for the USDC ARM",
+  description: "Claim USDC settled through Paxos or Ethena for the USDC ARM",
   chains: [1],
   params: (t) =>
     t
       .addOptionalParam(
         "bases",
-        "Comma-separated list of base assets to claim withdrawals for.",
-        "PYUSD,USDG",
+        "Comma-separated bases (PYUSD,USDG,USDE,SUSDE), or all registered bases.",
+        DEFAULT_USDC_WITHDRAW_BASES,
         types.string,
       )
       .addOptionalParam(
         "minAmount",
-        "Minimum settled amount required before a claim is made (token units).",
+        "Minimum settled USDC required before a claim is made (1 = 1 USDC).",
         100,
         types.float,
+      )
+      .addOptionalParam(
+        "maxRequests",
+        "Maximum whole FIFO requests per Ethena adapter claim.",
+        20,
+        types.int,
       ),
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
 
-    log.info("Claiming USDC ARM withdrawals settled by Paxos");
-    await runForBases({
-      bases: String(args.bases).split(","),
+    log.info("Claiming settled USDC ARM withdrawals");
+    await runUSDCWithdrawalForBases({
+      bases: args.bases,
       actionName: "Claiming withdrawals",
-      fn: claimPaxosWithdrawals,
+      fn: claimUSDCWithdrawals,
       options: {
         signer,
         arm,
         armName: "USDC",
         minAmount: args.minAmount,
+        maxRequests: args.maxRequests,
       },
     });
   },

@@ -2,22 +2,26 @@ import { ethers } from "ethers";
 import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
-import { requestPaxosWithdrawals } from "../paxosQueue";
-import { runForBases } from "../../utils/priceActionUtils";
+import { DEFAULT_ETHENA_GAS_TOLERANCE } from "../ethenaUSDCQueue";
+import {
+  DEFAULT_USDC_WITHDRAW_BASES,
+  requestUSDCWithdrawals,
+  runUSDCWithdrawalForBases,
+} from "../usdcQueue";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "autoRequestUSDCWithdraw",
   description:
-    "Request and submit Paxos redemptions of PYUSD/USDG from the USDC ARM",
+    "Request USDC ARM redemptions through Paxos or the Ethena adapters",
   chains: [1],
   params: (t) =>
     t
       .addOptionalParam(
         "bases",
-        "Comma-separated list of base assets to request withdrawals for.",
-        "PYUSD,USDG",
+        "Comma-separated bases (PYUSD,USDG,USDE,SUSDE), or all registered bases.",
+        DEFAULT_USDC_WITHDRAW_BASES,
         types.string,
       )
       .addOptionalParam(
@@ -31,21 +35,28 @@ action({
         "Threshold above which a withdrawal request is triggered (token units).",
         1000,
         types.float,
+      )
+      .addOptionalParam(
+        "tolerance",
+        "Minimum change in estimated Ethena relayer gas cost before updating the adapter, in USDC.",
+        DEFAULT_ETHENA_GAS_TOLERANCE,
+        types.string,
       ),
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
 
-    log.info("Requesting USDC ARM withdrawals via Paxos");
-    await runForBases({
-      bases: String(args.bases).split(","),
+    log.info("Requesting USDC ARM withdrawals");
+    await runUSDCWithdrawalForBases({
+      bases: args.bases,
       actionName: "Requesting withdrawals",
-      fn: requestPaxosWithdrawals,
+      fn: requestUSDCWithdrawals,
       options: {
         signer,
         arm,
         armName: "USDC",
         minAmount: args.minAmount,
         thresholdAmount: args.thresholdAmount,
+        tolerance: args.tolerance,
       },
     });
   },

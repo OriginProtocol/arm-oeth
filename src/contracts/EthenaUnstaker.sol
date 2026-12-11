@@ -26,6 +26,13 @@ contract EthenaUnstaker {
         usde = susde.cooldownShares(sUSDeAmount);
     }
 
+    /// @notice Start a cooldown for an exact amount of underlying USDe.
+    /// @return shares The number of sUSDe shares burned.
+    function requestUnstakeAssets(uint256 assets) external returns (uint256 shares) {
+        require(msg.sender == arm, "Only ARM can request unstake");
+        shares = susde.cooldownAssets(assets);
+    }
+
     /// @notice Claim the underlying USDe after the cooldown period has ended and send to the ARM.
     /// Reverts with `InvalidCooldown` from the Staked USDe contract if the cooldown period has not yet passed.
     function claimUnstake() external {
