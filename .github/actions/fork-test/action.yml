@@ -1,69 +1,91 @@
 name: 'Fork Test'
 description: >-
-  Runs a test command on a mainnet fork pinned to one finalized block per day (FORK_BLOCK_NUMBER_MAINNET),
-  with the RPC responses fetched at that block cached: the tests only hit the RPC for what is not cached yet.
-  If the command fails on the pinned block it runs again on the latest block.
+  Runs fork test commands one after the other on a mainnet fork. With `pin: 'true'` the fork is pinned to one finalized
+  block per day (FORK_BLOCK_NUMBER_MAINNET) and the RPC responses fetched at that block are cached, so the tests only
+  hit the RPC for what is not cached yet; a command that fails on the pinned block runs again on the latest block.
+  With `pin: 'false'` every command runs once on the latest block, without the cache.
   Needs MAINNET_URL in the environment.
 
 inputs:
-  suite:
-    description: 'Cache namespace: one per job, since each job fetches its own set of storage slots'
-    required: true
   run:
-    description: 'Test command (bash)'
+    description: >-
+      Test commands (bash), one per line. Each line runs on its own, so a variable set at the start of a line
+      (`FOUNDRY_ISOLATE=false forge test ...`) applies to that line only. Every line runs, even after a failure; the
+      step fails if any line failed.
     required: true
+  pin:
+    description: "'false' to run on the latest block, without the RPC cache (nightly)"
+    required: false
+    default: 'true'
 
 runs:
   using: 'composite'
   steps:
     - name: Pin the fork block
       id: pin
+      if: inputs.pin == 'true'
       shell: bash
       run: |
         # Newest finalized block, rounded down to a multiple of 7200 (about one day). Every run forks the same
         # block until the next multiple is finalized, so the responses cached below stay valid.
+        # If the block cannot be read the tests run on the latest block: an RPC hiccup must not fail the job.
         finalized=$(curl -s --retry 3 --max-time 10 -X POST -H 'content-type: application/json' \
           --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}' \
-          "$MAINNET_URL" | jq -er '.result.number') || {
-          echo "::error::Could not read the finalized block from MAINNET_URL"
-          exit 1
+          "$MAINNET_URL" | jq -er '.result.number') && [[ "$finalized" =~ ^0x[0-9a-fA-F]+$ ]] || {
+          echo "::warning::Could not read the finalized block from MAINNET_URL: the tests run on the latest block"
+          exit 0
         }
         echo "block=$(( finalized / 7200 * 7200 ))" >> "$GITHUB_OUTPUT"
 
     - name: Restore RPC cache
       id: rpc
+      if: steps.pin.outputs.block
       # No cache has this exact key: the newest one saved for this block is restored through restore-keys.
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.foundry/cache/rpc
-        key: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}-
-        restore-keys: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}-
+        key: rpc-${{ steps.pin.outputs.block }}-
+        restore-keys: rpc-${{ steps.pin.outputs.block }}-
 
     - name: Run tests
       id: run
       shell: bash
       env:
         RUN: ${{ inputs.run }}
-        FORK_BLOCK_NUMBER_MAINNET: ${{ steps.pin.outputs.block }}
-        CACHE_KEY: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}
+        BLOCK: ${{ steps.pin.outputs.block }}
         RESTORED: ${{ steps.rpc.outputs.cache-matched-key || 'nothing' }}
       run: |
         cache_size() { if [ -d "$HOME/.foundry/cache/rpc" ]; then du -sb "$HOME/.foundry/cache/rpc" | cut -f1; else echo 0; fi; }
         before=$(cache_size)
-        echo "Fork pinned at block $FORK_BLOCK_NUMBER_MAINNET, RPC cache restored from: $RESTORED"
-        if bash -eo pipefail -c "$RUN"; then
-          # Save the cache under a new key when it grew by more than 10%: the tests fetched a lot that was not
-          # cached. Fuzzed fork tests read a few new slots on every run, which is not worth a save (about 1s).
-          after=$(cache_size)
-          if [ "$after" -gt $(( before + before / 10 )) ]; then
-            echo "save-key=$CACHE_KEY-$after" >> "$GITHUB_OUTPUT"
+        unset FORK_BLOCK_NUMBER_MAINNET
+        if [ -n "$BLOCK" ]; then echo "Fork pinned at block $BLOCK, RPC cache restored from: $RESTORED"; fi
+        failed=0
+        pinned_ok=true
+        while IFS= read -r line; do
+          [ -n "${line//[[:space:]]/}" ] || continue
+          echo "::group::$line"
+          code=0
+          if [ -z "$BLOCK" ]; then
+            bash -eo pipefail -c "$line" < /dev/null || code=$?
+          elif ! FORK_BLOCK_NUMBER_MAINNET=$BLOCK bash -eo pipefail -c "$line" < /dev/null; then
+            # A deployment newer than the pinned block must not fail a pull request: the latest block decides.
+            pinned_ok=false
+            echo "::warning::Failed on pinned block $BLOCK, running again on the latest block: $line"
+            bash -eo pipefail -c "$line" < /dev/null || code=$?
           fi
-        else
-          # A deployment newer than the pinned block must not fail a pull request: the latest block decides.
-          echo "::warning::Tests failed on pinned block $FORK_BLOCK_NUMBER_MAINNET, running them again on the latest block"
-          unset FORK_BLOCK_NUMBER_MAINNET
-          bash -eo pipefail -c "$RUN"
+          echo "::endgroup::"
+          if [ "$code" != 0 ]; then
+            echo "::error::Failed (exit code $code): $line"
+            failed=1
+          fi
+        done <<< "$RUN"
+        # Save the cache under a new key when every command passed on the pinned block and the cache grew by more
+        # than 10%. Fuzzed fork tests read a few new slots on every run, which is not worth a save (about 1s).
+        after=$(cache_size)
+        if [ -n "$BLOCK" ] && [ "$pinned_ok" = true ] && [ "$after" -gt $(( before + before / 10 )) ]; then
+          echo "save-key=rpc-$BLOCK-$after" >> "$GITHUB_OUTPUT"
         fi
+        exit "$failed"
 
     - name: Save RPC cache
       if: steps.run.outputs.save-key

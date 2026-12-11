@@ -44,7 +44,8 @@ Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check`
   and nowhere else.
 - On pull requests, CI runs the fork and smoke tests on a mainnet block pinned for about a day
   (`FORK_BLOCK_NUMBER_MAINNET`), with the RPC responses cached, and runs them again on the latest block if they
-  fail there. The nightly run always forks the latest block.
+  fail there (on the latest block straight away if the pinned block cannot be read). The nightly run always forks
+  the latest block.
 - Smoke tests run with isolation off (`FOUNDRY_ISOLATE=false`, set by `make test-smoke`, `make test` and CI): on
   forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode. This is independent of the compiler.
   `make coverage`, `make gas`, `make snapshot` and `pnpm test` skip the smoke tests.

@@ -1,9 +1,15 @@
 name: 'Setup Environment'
 description: >-
-  Puts forge, Solar, solc and the Soldeer dependencies in place from a single cache (about 2s).
+  Puts forge, Solar, solc (unless solc is 'false') and the Soldeer dependencies in place from a single cache (about 2s).
   On a cache miss it installs everything, then saves the cache. The caller checks the repository out first.
 
 inputs:
+  solc:
+    description: >-
+      'false' to leave out solc (~/.svm) in a job that only compiles with Solar. The cache key says which variant it
+      holds, so a cache saved without solc is never restored by a job that needs solc.
+    required: false
+    default: 'true'
   cast:
     description: "'true' to also install cast. Left out by default: it is a third of the cache and the tests do not call it."
     required: false
@@ -25,6 +31,7 @@ runs:
       shell: bash
       env:
         WITH_CAST: ${{ inputs.cast == 'true' && 'true' || '' }}
+        WITH_SOLC: ${{ inputs.solc != 'false' && 'true' || '' }}
       run: |
         # The Makefile is the single source for the Foundry, Solar and solc versions.
         read_var() { sed -nE "s/^$1[[:space:]]*:=[[:space:]]*([^[:space:]#]+).*/\1/p" Makefile; }
@@ -37,9 +44,11 @@ runs:
         fi
         # The cache only changes with the tool versions or the [dependencies] section of foundry.toml.
         deps=$(awk '/^\[/ { in_deps = ($0 == "[dependencies]") } in_deps' foundry.toml | sha256sum | cut -c1-16)
+        # Without solc the key says `nosolc`, so that cache is never restored where solc is needed.
+        if [ -n "$WITH_SOLC" ]; then compilers="${solar/:/-}-solc-$solc"; else compilers="${solar/:/-}-nosolc"; fi
         {
           echo "foundry=$foundry"
-          echo "key=tools-v1-$RUNNER_OS-$RUNNER_ARCH-foundry-$foundry-${solar/:/-}-solc-$solc-deps-$deps${WITH_CAST:+-cast}"
+          echo "key=tools-v1-$RUNNER_OS-$RUNNER_ARCH-foundry-$foundry-$compilers-deps-$deps${WITH_CAST:+-cast}"
         } >> "$GITHUB_OUTPUT"
         # Later steps compile with `--use "$SOLAR"` or `--use "$SOLC"`.
         { echo "SOLAR=$solar"; echo "SOLC=$solc"; } >> "$GITHUB_ENV"
@@ -48,6 +57,7 @@ runs:
     # ────────────────────────────────────────────────────────────────────────────
     # Warm path: one cache holds forge, both compilers and the dependencies
     # ────────────────────────────────────────────────────────────────────────────
+    # ~/.foundry/bin/forge is a symlink to the binary in ~/.foundry/versions (foundryup), so both are cached.
     - name: Restore toolchain and dependencies
       id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -56,7 +66,7 @@ runs:
           ~/.foundry/bin
           ~/.foundry/versions
           ~/.foundry/solar
-          ~/.svm
+          ${{ inputs.solc != 'false' && '~/.svm' || '' }}
           dependencies
         key: ${{ steps.versions.outputs.key }}
 
@@ -91,16 +101,23 @@ runs:
       shell: bash
       env:
         KEEP: ${{ inputs.cast == 'true' && 'cast' || 'forge' }}
+        WITH_SOLC: ${{ inputs.solc != 'false' && 'true' || '' }}
       run: |
         forge soldeer install
-        # Compiling only needs the Solidity sources: drop the git history, docs and JS of each dependency.
+        # Compiling only needs the Solidity sources: drop the git history, docs and JS of each dependency, and the
+        # lock file soldeer just wrote (ignored by git, read by nothing in CI).
         find dependencies -name .git -prune -exec rm -rf {} +
         find dependencies -type f ! -name '*.sol' -delete
         find dependencies -type d -empty -delete
-        # Download Solar and solc now, so they are part of the cache. The output goes to a throwaway directory.
+        rm -f soldeer.lock
+        # Download Solar (and solc) now, so they are part of the cache: forge installs the compiler named by --use
+        # to compile a one-line contract in a throwaway project.
         tmp=$(mktemp -d)
-        forge build --use "$SOLAR" --skip 'test/**' --skip 'script/**' --out "$tmp/solar" --cache-path "$tmp/solar-cache"
-        forge build --use "$SOLC" --skip 'test/**' --skip 'script/**' --out "$tmp/solc" --cache-path "$tmp/solc-cache"
+        mkdir "$tmp/src"
+        echo 'pragma solidity >=0.8.0; contract Dummy {}' > "$tmp/src/Dummy.sol"
+        touch "$tmp/foundry.toml"
+        forge build --root "$tmp" --use "$SOLAR"
+        if [ -n "$WITH_SOLC" ]; then forge build --root "$tmp" --use "$SOLC"; fi
         rm -rf "$tmp"
         # Keep forge (and cast when asked for): drop the other binaries of the release (anvil, chisel, foundryup, ...).
         find "$HOME/.foundry/bin" "$HOME/.foundry/versions" ! -type d ! -name forge ! -name "$KEEP" -delete
@@ -113,7 +130,7 @@ runs:
           ~/.foundry/bin
           ~/.foundry/versions
           ~/.foundry/solar
-          ~/.svm
+          ${{ inputs.solc != 'false' && '~/.svm' || '' }}
           dependencies
         key: ${{ steps.versions.outputs.key }}
 
