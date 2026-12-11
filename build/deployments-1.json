@@ -173,7 +173,7 @@
       "name": "WETH_ARM_CAP_IMPL"
     },
     {
-      "implementation": "0xe0Dba0eF9A1C7dF2a94386A3187e9360e1B2c1fb",
+      "implementation": "0x6CDf0c6a16F67319C7E1B2D8052c88C99EAe6B39",
       "name": "WETH_ARM_IMPL"
     },
     {
@@ -221,7 +221,7 @@
       "name": "USDC_ARM_CAP_IMPL"
     },
     {
-      "implementation": "0xef40f3548ec3277ade0eb88DbB80ebF63Ea59a96",
+      "implementation": "0x5eD8312356FBA8A47436Ccf1EfcCafCAA86ac3B3",
       "name": "USDC_ARM_IMPL"
     },
     {
@@ -482,6 +482,12 @@
       "name": "043_SetFeeSplitterFeeCollectorScript",
       "proposalId": 0,
       "tsDeployment": 1793948927,
+      "tsGovernance": 0
+    },
+    {
+      "name": "044_UpgradeARMsPauseRolesScript",
+      "proposalId": "16830665457467230835228536371897314097359476237432752504479434747631048340279",
+      "tsDeployment": 1796656583,
       "tsGovernance": 0
     }
   ]
