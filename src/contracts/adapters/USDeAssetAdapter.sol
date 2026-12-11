@@ -17,7 +17,7 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
 
     uint256 private constant UNWIND_CLAIM_FLAG = 1 << 255;
 
-    uint256 internal constant USDE_SCALE = 1e12;
+    uint256 private constant USDE_SCALE = 1e12;
     uint256 private constant PRICE_SCALE = 1e36;
     /// @notice Maximum underlying per redemption request. 10_000_000e18 = 10 million USDe.
     uint256 public constant MAX_USDE_PER_REQUEST = 10_000_000e18;
@@ -189,36 +189,6 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         }
     }
 
-    /// @dev Clear the settled FIFO prefix matching the requested amount and pay the ARM the quoted USDC.
-    /// @param shares Total base amount to claim in 18-decimal units.
-    /// @return sharesClaimed Base amount cleared in 18-decimal units.
-    /// @return assetsExpected Gross pending amount cleared in 6-decimal USDC units.
-    /// @return assetsReceived USDC sent to the ARM in 6-decimal units. 1e6 = 1 USDC.
-    function _claimUSDC(uint256 shares)
-        internal
-        returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
-    {
-        require(shares > 0, "Adapter: zero shares");
-
-        uint256 cursor = nextPendingIndex;
-        while (cursor < totalRequests && sharesClaimed < shares) {
-            Request storage request = requests[cursor];
-            uint256 usdeAmount = request.usdeAmount;
-            require(sharesClaimed + usdeAmount <= shares, "Adapter: invalid redeem amount");
-            require(orderExecuted(cursor), "Adapter: order not executed");
-
-            sharesClaimed += usdeAmount;
-            assetsExpected += usdeAmount / USDE_SCALE;
-            assetsReceived += request.usdcAmount;
-            delete orderRequestIdsPlusOne[request.orderHash];
-            delete requests[cursor++];
-        }
-        require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");
-
-        nextPendingIndex = cursor;
-        usdc.safeTransfer(arm, assetsReceived);
-    }
-
     /// @notice Current minimum net payout in USDC units. At 0.999, 1 million USDe requires 999,000 USDC.
     /// @param requestId Queued redemption to value at its base asset's current ARM cross price.
     /// @return The minimum net USDC payout in six-decimal units.
@@ -252,22 +222,6 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         return amount / unit * unit;
     }
 
-    /// @dev Append a redemption to the FIFO queue. The ARM applies its cross price to the gross pending value.
-    /// @param usdeAmount Rounded underlying amount to settle in 18-decimal units. 1e18 = 1 USDe.
-    /// @return sharesRequested Base amount queued in 18-decimal units.
-    /// @return assetsExpected Gross pending amount in 6-decimal USDC units. 1e6 = 1 USDC.
-    function _queue(uint256 usdeAmount) internal returns (uint256 sharesRequested, uint256 assetsExpected) {
-        require(usdeAmount >= USDE_SCALE, "Adapter: amount too small");
-
-        assetsExpected = usdeAmount / USDE_SCALE;
-        uint256 requestId = totalRequests++;
-        requests[requestId] = Request(usdeAmount, bytes32(0), 0, 0);
-
-        emit RedeemRequested(requestId, usdeAmount, assetsExpected);
-
-        return (usdeAmount, assetsExpected);
-    }
-
     /// @notice Dollar parity, scaled from USDe to USDC. 1e18 USDe = 1e6 USDC before fees.
     /// @param shares Amount in 18-decimal USDe units. 1e18 = 1 USDe.
     /// @return assets Value in 6-decimal USDC units.
@@ -290,10 +244,17 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         require(shares > 0, "Adapter: zero shares");
 
         if (shares > MAX_USDE_PER_REQUEST) shares = MAX_USDE_PER_REQUEST;
-        uint256 amount = _roundRFQAmount(shares);
-        usde.safeTransferFrom(arm, address(this), amount);
+        sharesRequested = _roundRFQAmount(shares);
+        require(sharesRequested >= USDE_SCALE, "Adapter: amount too small");
 
-        return _queue(amount);
+        usde.safeTransferFrom(arm, address(this), sharesRequested);
+
+        // The ARM applies its cross price to the gross pending value.
+        assetsExpected = sharesRequested / USDE_SCALE;
+        uint256 requestId = totalRequests++;
+        requests[requestId] = Request(sharesRequested, bytes32(0), 0, 0);
+
+        emit RedeemRequested(requestId, sharesRequested, assetsExpected);
     }
 
     /// @notice Claim settled USDC or unwind an unexecuted USDe request.
@@ -307,8 +268,26 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
     {
         if ((shares & UNWIND_CLAIM_FLAG) != 0) return _unwindHead(shares);
+        require(shares > 0, "Adapter: zero shares");
 
-        return _claimUSDC(shares);
+        // Clear the settled FIFO prefix matching the requested amount and pay the ARM the quoted USDC.
+        uint256 cursor = nextPendingIndex;
+        while (cursor < totalRequests && sharesClaimed < shares) {
+            Request storage request = requests[cursor];
+            uint256 usdeAmount = request.usdeAmount;
+            require(sharesClaimed + usdeAmount <= shares, "Adapter: invalid redeem amount");
+            require(orderExecuted(cursor), "Adapter: order not executed");
+
+            sharesClaimed += usdeAmount;
+            assetsExpected += usdeAmount / USDE_SCALE;
+            assetsReceived += request.usdcAmount;
+            delete orderRequestIdsPlusOne[request.orderHash];
+            delete requests[cursor++];
+        }
+        require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");
+
+        nextPendingIndex = cursor;
+        usdc.safeTransfer(arm, assetsReceived);
     }
 
     /// @notice Encode an unwind command for the shares argument of ARM.claimBaseAssetRedeem.
