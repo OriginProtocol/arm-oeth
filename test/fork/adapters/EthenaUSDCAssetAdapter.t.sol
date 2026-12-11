@@ -181,7 +181,8 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(Proxy(payable(adapter)).implementation(), implementation);
         USDeAssetAdapter ethenaAdapter = USDeAssetAdapter(adapter);
         assertEq(ethenaAdapter.owner(), arm.owner());
-        assertEq(ethenaAdapter.operator(), Mainnet.ARM_TALOS_RELAYER);
+        // Only the USDe adapter has an operator. The sUSDe adapter has no gated function.
+        if (base == Mainnet.USDE) assertEq(ethenaAdapter.operator(), Mainnet.ARM_TALOS_RELAYER);
         assertEq(ethenaAdapter.asset(), Mainnet.USDC);
         assertEq(IERC20(base).allowance(address(arm), adapter), type(uint256).max);
     }
