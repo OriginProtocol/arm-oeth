@@ -144,9 +144,11 @@ runs:
         # Keep forge (and cast when asked for): drop the other binaries of the release (anvil, chisel, foundryup, ...).
         find "$HOME/.foundry/bin" "$HOME/.foundry/versions" ! -type d ! -name forge ! -name "$KEEP" -delete
 
-    # With `build`, the job saves the cache itself after compiling (save-build action), toolchain included.
+    # Saved before anything is compiled, so it holds no build output. With `build` the path list includes out*/ and
+    # cache*/ (actions/cache only restores an entry saved with the same path list), so this entry is the fallback
+    # of the build caches.
     - name: Save toolchain and dependencies
-      if: steps.cache.outputs.cache-matched-key == '' && inputs.build == ''
+      if: steps.cache.outputs.cache-matched-key == ''
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -155,6 +157,8 @@ runs:
           ~/.foundry/solar
           ${{ inputs.solc != 'false' && '~/.svm' || '' }}
           dependencies
+          ${{ inputs.build != '' && 'out*' || '' }}
+          ${{ inputs.build != '' && 'cache*' || '' }}
         key: ${{ steps.versions.outputs.key }}
 
     - name: Show Forge version
