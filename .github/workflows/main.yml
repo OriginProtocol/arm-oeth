@@ -32,8 +32,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Two jobs: one offline, one that needs the RPC. Each compiles once with Solar, then runs its tests on that build.
-# Both start with the same two steps:
+# Two jobs: one offline, one that needs the RPC. Both start with the same two steps:
 #   - Checkout: the files of the commit, streamed from the GitHub API as a tarball (about 1s, no .git: nothing
 #     below needs it). The token goes to curl on stdin, never into a file, an argument or the log.
 #   - Setup environment: restores forge, the compilers and the dependencies from one cache, and exports SOLAR
@@ -63,52 +62,29 @@ jobs:
       - name: Run Linter
         run: forge fmt --check
 
-      # A formatting error must not hide a build or test failure: the steps below still run, and the job fails.
-      - name: Compile all contracts, tests and scripts (Solar)
-        id: build
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: forge build --use "$SOLAR"
-
-      # The solc build of the size check below starts from the one saved for the same sources, if any. forge
-      # recompiles whatever changed since, and drops the artifacts of contracts that no longer exist.
-      - name: Restore solc build
-        id: solc-cache
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            out-solc
-            cache-solc
-          key: solc-build-v1-${{ env.SOLC }}-${{ hashFiles('foundry.toml') }}-${{ hashFiles('src/**/*.sol') }}
-          restore-keys: solc-build-v1-${{ env.SOLC }}-${{ hashFiles('foundry.toml') }}-
-
-      # Three forge processes on the Solar build above (none of them compiles again), each with its own output
-      # and exit code (see .github/scripts/parallel.sh). A variable at the start of a command applies to it only.
+      # Four forge processes side by side, each with its own output (out*/, cache*/), log group and exit code (see
+      # .github/scripts/parallel.sh). They cannot share out/: `forge test` compiles its own set of files with another
+      # Solar version than the full build (script 046 pins 0.8.36), so it would write to out/ at the same time.
+      # A variable at the start of a command applies to that command only.
+      #   - Solar compiles everything (contracts, tests and scripts).
       #   - The invariant campaigns are short (`lite` profile), for LidoARM and EthenaARM. The full ones (`ci`
       #     profile) and Medusa run nightly.
-      #   - solc compiles the contracts only, in its own output directory, and checks the sizes of the bytecode
-      #     that gets deployed. LidoARM/OriginARM are skipped: they sit at/over the EIP-170 runtime limit and are
-      #     being superseded by MultiAssetARM, so they should not gate CI.
-      - name: Unit tests, invariant tests [lite] and contract sizes (solc)
-        id: tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      #   - solc compiles the contracts only and checks the sizes of the bytecode that gets deployed.
+      #     LidoARM/OriginARM are skipped: they sit at/over the EIP-170 runtime limit and are being superseded by
+      #     MultiAssetARM, so they should not gate CI.
+      # A formatting error must not hide a build or test failure: this step still runs, and the job fails.
+      - name: Build (Solar), unit tests, invariant tests [lite] and contract sizes (solc)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           .github/scripts/parallel.sh \
+            'Build of contracts, tests and scripts (Solar)' \
+            'forge build --use "$SOLAR"' \
             'Unit tests' \
-            'forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp "test/unit/**"' \
+            'forge test --use "$SOLAR" --out out-unit --cache-path cache-unit --summary --fail-fast --show-progress --mp "test/unit/**"' \
             'Invariant tests [lite]' \
-            'FOUNDRY_PROFILE=lite FOUNDRY_INVARIANT_FAIL_ON_REVERT=true forge test --use "$SOLAR" --summary --fail-fast --show-progress --mc "^FuzzerFoundry_(LidoARM|EthenaARM)$"' \
+            'FOUNDRY_PROFILE=lite FOUNDRY_INVARIANT_FAIL_ON_REVERT=true forge test --use "$SOLAR" --out out-invariant --cache-path cache-invariant --summary --fail-fast --show-progress --mc "^FuzzerFoundry_(LidoARM|EthenaARM)$"' \
             'Contract sizes (solc)' \
             'forge build --use "$SOLC" --sizes --out out-solc --cache-path cache-solc --skip "test/**" --skip "script/**" --skip "*/forge-std/*" --skip "**/LidoARM.sol" --skip "**/OriginARM.sol"'
-
-      - name: Save solc build
-        if: ${{ steps.tests.outcome == 'success' && steps.solc-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            out-solc
-            cache-solc
-          key: solc-build-v1-${{ env.SOLC }}-${{ hashFiles('foundry.toml') }}-${{ hashFiles('src/**/*.sol') }}
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                           FORK AND SMOKE TESTS                               ║
@@ -129,15 +105,11 @@ jobs:
         with:
           solc: 'false'
 
-      # The smoke tests deploy the script artifacts from out/, so everything is built first.
-      - name: Compile all contracts, tests and scripts (Solar)
-        run: forge build --use "$SOLAR"
-
       - name: Run fork and smoke tests
         uses: ./.github/actions/fork-test
         with:
-          # Smoke tests: isolation off, as on forge 1.10.1 the deployment of script 046 runs out of gas under
-          # isolate mode.
+          # Smoke tests: the scripts are built first, as the tests deploy the script artifacts from out/. Isolation
+          # off: on forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode.
           run: |
             forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/fork/**'
-            FOUNDRY_ISOLATE=false forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/smoke/**'
+            export FOUNDRY_ISOLATE=false && forge build --use "$SOLAR" script && forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/smoke/**'

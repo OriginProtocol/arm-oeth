@@ -651,8 +651,8 @@ Runs on pull requests and on pushes to `main`, compiled with Solar. Changes limi
 
 | Job | What it runs | Uses Deployment Framework? |
 |-----|--------------|--------------------------|
-| **checks** | `forge fmt --check`, full Solar build, then side by side: `test/unit/**`, LidoARM and EthenaARM invariants (`lite` profile), contract sizes with solc | No |
-| **fork-and-smoke-tests** | Full Solar build, then `test/fork/**` and `test/smoke/**` on the pinned block | Smoke tests only (bootstrap DeployManager) |
+| **checks** | `forge fmt --check`, then side by side: full Solar build, `test/unit/**`, LidoARM and EthenaARM invariants (`lite` profile), contract sizes with solc | No |
+| **fork-and-smoke-tests** | `test/fork/**`, then `test/smoke/**`, on the pinned block | Smoke tests only (bootstrap DeployManager) |
 
 ### Nightly Jobs (`.github/workflows/nightly.yml`)
 
