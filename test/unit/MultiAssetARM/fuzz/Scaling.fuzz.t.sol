@@ -26,7 +26,7 @@ abstract contract Scaling_Fuzz_Test is Unit_MultiAssetARM_Shared_Test {
         (uint256 requestId, uint256 assets) = requestRedeem(alice, 0);
         assertEq(assets, amount, "reserved == principal");
 
-        vm.warp(block.timestamp + CLAIM_DELAY);
+        vm.warp(vm.getBlockTimestamp() + CLAIM_DELAY);
         uint256 before = liquidity.balanceOf(alice);
         vm.prank(alice);
         uint256 claimed = arm.claimRedeem(requestId);

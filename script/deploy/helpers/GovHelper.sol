@@ -258,8 +258,8 @@ library GovHelper {
         if (state == IGovernance.ProposalState.Pending) {
             log.info("Waiting for voting period...");
             // Fast-forward past the voting delay
-            vm.roll(block.number + governance.votingDelay() + 1);
-            vm.warp(block.timestamp + 1 minutes);
+            vm.roll(vm.getBlockNumber() + governance.votingDelay() + 1);
+            vm.warp(vm.getBlockTimestamp() + 1 minutes);
 
             state = governance.state(proposalId);
         }
@@ -273,7 +273,7 @@ library GovHelper {
 
             // Fast-forward past the voting period end
             vm.roll(governance.proposalDeadline(proposalId) + 20);
-            vm.warp(block.timestamp + 2 days);
+            vm.warp(vm.getBlockTimestamp() + 2 days);
             log.success("Vote cast");
 
             state = governance.state(proposalId);
@@ -295,11 +295,11 @@ library GovHelper {
             log.info("Executing proposal...");
             // Fast-forward past the timelock delay
             uint256 propEta = governance.proposalEta(proposalId);
-            vm.roll(block.number + 10);
+            vm.roll(vm.getBlockNumber() + 10);
             // Never warp backwards: the timelock eta can already be in the past
             // (e.g. proposal queued on-chain before the fork block), and rewinding
             // time breaks protocols that rely on elapsed time (e.g. Aave interest).
-            if (propEta + 20 > block.timestamp) {
+            if (propEta + 20 > vm.getBlockTimestamp()) {
                 vm.warp(propEta + 20);
             }
 

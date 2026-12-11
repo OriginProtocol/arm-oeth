@@ -389,7 +389,7 @@ After a deployment, the JSON file initially has `proposalId = 0` and `tsGovernan
 - **Trigger:** Also available via `workflow_dispatch`
 - **Steps:**
   1. Setup environment (Foundry + Soldeer)
-  2. `forge build && forge script script/automation/UpdateGovernanceMetadata.s.sol --fork-url $MAINNET_URL -vvvv`
+  2. `forge build --use solar:0.3.1 && forge script script/automation/UpdateGovernanceMetadata.s.sol --use solar:0.3.1 --fork-url $MAINNET_URL -vvvv` (Solar is fine here: nothing is deployed)
   3. If `build/deployments-*.json` changed, auto-commit and push
 
 This creates a hands-off workflow: deploy contracts → submit governance proposal manually → CI detects the proposal ID and eventual execution timestamp automatically.
@@ -633,7 +633,7 @@ Copy `.env.example` to `.env` and fill in the required values.
 
 `.github/actions/setup/action.yml` provides a reusable environment setup:
 1. Checkout with submodules
-2. Install Foundry (v1.8.1, with cache)
+2. Install Foundry (v1.10.1, with cache)
 3. Install Soldeer dependencies (with cache)
 4. Optionally install Yarn dependencies (with cache)
 

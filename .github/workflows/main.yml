@@ -22,6 +22,12 @@ env:
   # Increase available memory for node to reduce ganache crashes
   # https://nodejs.org/api/cli.html#cli_max_old_space_size_size_in_megabytes
   NODE_OPTIONS: --max_old_space_size=4096
+  # Deployment compiler, keep in sync with SOLC in the Makefile (and the versions below with SOLAR/SOLC).
+  SOLC: 0.8.36
+  # Compiler for builds and tests: Solar on PRs, pushes and manual runs; solc on the nightly run, as a safety
+  # net for tests that pass wrongly under Solar (it may serve block.timestamp/number from an earlier read
+  # after vm.warp/vm.roll). The EthenaARM invariant job and the solc build/size gate ignore this and use SOLC.
+  TEST_COMPILER: ${{ github.event_name == 'schedule' && '0.8.36' || 'solar:0.3.1' }}
 
 jobs:
   # ╔══════════════════════════════════════════════════════════════════════════════╗
@@ -60,12 +66,19 @@ jobs:
           install-pnpm: 'true'
 
       - name: Compile all contracts
-        run: forge build
+        run: forge build --use "$TEST_COMPILER"
 
-      - name: Ensure contract sizes are within limits
+      - name: Compile all contracts with solc (deployment compiler)
+        # out/ and cache/ are wiped first: forge would otherwise reuse the artifacts of the previous step.
+        run: |
+          rm -rf out cache
+          forge build --use "$SOLC"
+
+      - name: Ensure contract sizes are within limits (solc)
+        # Sizes are checked on the solc artifacts of the previous step, the bytecode that gets deployed.
         # LidoARM/OriginARM are skipped: they sit at/over the EIP-170 runtime limit and are
         # being superseded by MultiAssetARM, so they should not gate CI.
-        run: forge build --sizes --skip "test/**" --skip "script/**" --skip "*/forge-std/*" --skip "**/LidoARM.sol" --skip "**/OriginARM.sol"
+        run: forge build --use "$SOLC" --sizes --skip "test/**" --skip "script/**" --skip "*/forge-std/*" --skip "**/LidoARM.sol" --skip "**/OriginARM.sol"
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              CONCRETE TESTS                                  ║
@@ -73,8 +86,8 @@ jobs:
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
-    # Skip on scheduled runs
-    if: github.event_name != 'schedule'
+    # Also runs on the nightly schedule: that run compiles with solc (TEST_COMPILER) and cross-checks the
+    # unit tests against Solar.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,7 +98,7 @@ jobs:
           install-pnpm: 'true'
 
       - name: Run unit tests
-        run: forge test --summary --fail-fast --show-progress --mp 'test/unit/**'
+        run: forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress --mp 'test/unit/**'
 
   fork-tests:
     name: Fork Tests
@@ -102,7 +115,7 @@ jobs:
           install-pnpm: 'true'
 
       - name: Run fork tests
-        run: forge test --summary --fail-fast --show-progress --mp 'test/fork/**'
+        run: forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress --mp 'test/fork/**'
 
   smoke-tests:
     name: Smoke Tests
@@ -119,7 +132,10 @@ jobs:
           install-pnpm: 'true'
 
       - name: Run smoke tests
-        run: forge build && forge test --summary --fail-fast --show-progress --mp 'test/smoke/**'
+        # Isolation off: on forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode.
+        env:
+          FOUNDRY_ISOLATE: 'false'
+        run: forge build --use "$TEST_COMPILER" && forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress --mp 'test/smoke/**'
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              INVARIANT TESTS                                 ║
@@ -144,7 +160,7 @@ jobs:
         run: |
           FOUNDRY_INVARIANT_FAIL_ON_REVERT=true \
           FOUNDRY_MATCH_CONTRACT=FuzzerFoundry_LidoARM \
-          forge test --summary --fail-fast --show-progress
+          forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress
 
   invariant-tests-EthenaARM:
     name: Invariant Tests - EthenaARM
@@ -158,11 +174,14 @@ jobs:
       - name: Setup environment
         uses: ./.github/actions/setup
 
+      # The whole EthenaARM job runs on solc: its handlers are shared with Medusa (no vm.getBlockTimestamp) and
+      # rely on block.timestamp after vm.warp, which Solar may serve from an earlier read.
       - name: Run invariant tests (EthenaARM) [${{ env.FOUNDRY_PROFILE }}]
         run: |
+          rm -rf out cache
           FOUNDRY_INVARIANT_FAIL_ON_REVERT=true \
           FOUNDRY_MATCH_CONTRACT=FuzzerFoundry_EthenaARM \
-          forge test --summary --fail-fast --show-progress
+          forge test --use "$SOLC" --summary --fail-fast --show-progress
 
       # Medusa fuzzing (only on full runs)
       - name: Set up Python
@@ -201,4 +220,10 @@ jobs:
       - name: Run Medusa
         if: env.FOUNDRY_PROFILE == 'ci'
         working-directory: test/invariants/EthenaARM/
-        run: medusa fuzz --timeout 1800 --seq-len 500 --fail-fast
+        # crytic-compile runs `forge build` itself, so the compiler is forced through FOUNDRY_SOLC (which
+        # overrides any `--use`). out/ and cache/ are wiped first so crytic-compile starts from a fresh build.
+        env:
+          FOUNDRY_SOLC: ${{ env.SOLC }}
+        run: |
+          rm -rf ../../../out ../../../cache
+          medusa fuzz --timeout 1800 --seq-len 500 --fail-fast

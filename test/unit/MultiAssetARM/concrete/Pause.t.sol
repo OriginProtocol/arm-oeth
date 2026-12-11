@@ -251,7 +251,7 @@ contract Unit_MultiAssetARM_Pause_Test is Unit_MultiAssetARM_Shared_Test {
         arm.pause();
 
         // Wait for the claim delay so only the pause gate can block the claim.
-        vm.warp(block.timestamp + CLAIM_DELAY);
+        vm.warp(vm.getBlockTimestamp() + CLAIM_DELAY);
 
         uint256 balanceBefore = liquidity.balanceOf(alice);
         vm.expectRevert(AbstractARM.ContractPaused.selector);

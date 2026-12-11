@@ -7,7 +7,7 @@
     "prettier": "prettier --write \"*.js\" \"src/js/**/*.js\" \"src/abis/**/*.json\"",
     "prettier:check": "prettier -c \"src/js/**/*.js\" \"src/abis/**/*.json\"",
     "typecheck": "tsc --noEmit",
-    "test": "forge test --fork-url=$MAINNET_URL --gas-report",
+    "test": "forge test --use solar:0.3.1 --fork-url=$MAINNET_URL --gas-report --no-match-contract FuzzerFoundry_EthenaARM --no-match-path 'test/smoke/**'",
     "snap": "npx hardhat snap --network mainnet --amount 100"
   },
   "repository": {

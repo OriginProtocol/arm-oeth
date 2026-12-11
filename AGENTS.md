@@ -15,7 +15,7 @@ Automated Redemption Manager (ARM) by Origin Protocol. Solidity smart contracts 
 
 ```bash
 make install          # foundryup + soldeer + pnpm
-make                  # forge fmt && forge build
+make                  # forge fmt && forge build (Solar)
 make test             # All tests except Fuzzer, with --fail-fast -vvv
 make test-c-TestName  # Run specific test contract
 make test-f-funcName  # Run specific test function
@@ -28,6 +28,30 @@ make coverage         # LCOV coverage report
 ```
 
 Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check` (JS)
+
+### Compilers: Solar for build/test, solc for deployments
+
+- Build and test with **Solar** (`solar:0.3.1`, ~1s full build vs ~12s for solc). The `make` targets above already do it.
+  By hand, add `--use solar:0.3.1` to every forge command: `forge build --use solar:0.3.1`, `forge test --use solar:0.3.1 ...`.
+- Deploy and simulate with **solc 0.8.36** only (the `foundry.toml` default): `make deploy-mainnet`, `make simulate`, etc.
+  They wipe `out/` and `cache/`, rebuild with solc and check every artifact before running the script.
+- Exceptions that stay on solc 0.8.36:
+  - The EthenaARM invariants (`make test-invariant-ethena`, its CI job, Medusa): the handlers in
+    `test/invariants/EthenaARM` are shared with Medusa (no `vm.getBlockTimestamp`) and read `block.timestamp`
+    after `vm.warp`. `make gas`, `make snapshot` and `pnpm test` skip that fuzzer.
+  - The nightly CI run (`schedule`) builds and tests everything with solc, as a safety net for tests that pass
+    wrongly under Solar.
+- Smoke tests run with isolation off (`FOUNDRY_ISOLATE=false`, set by `make test-smoke`, `make test` and CI): on
+  forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode. This is independent of the compiler.
+  `make gas`, `make snapshot` and `pnpm test` skip the smoke tests.
+- `out/` and `cache/` are shared by both compilers and forge reuses whatever is there. Before a hand-typed
+  `forge script` (with or without `--broadcast`), run `forge clean` and pass `--use 0.8.36`, or Solar bytecode is deployed.
+- Never set `FOUNDRY_SOLC` or `DAPP_SOLC` in `.env` or the shell: they override `--use`.
+- Gas reports and `.gas-snapshot` numbers under Solar are not the gas of the deployed (solc) bytecode.
+- In tests, read the current block with `vm.getBlockTimestamp()` / `vm.getBlockNumber()` around `vm.warp`/`vm.roll`,
+  not `block.timestamp` / `block.number`. Solar treats them as constant within a function and may reuse a value read
+  earlier (even in an earlier branch): `vm.warp(block.timestamp + 100)` twice can move time only once, and a
+  `block.timestamp` saved before a warp can read the post-warp value.
 
 ## Environment Setup
 
