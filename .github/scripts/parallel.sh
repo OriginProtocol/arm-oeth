@@ -6,6 +6,8 @@
 # ::error:: for each command that failed. Exits 1 if any command failed.
 #
 # Environment variables set in a COMMAND (`FOUNDRY_PROFILE=lite forge test ...`) apply to that command only.
+# If the step is cancelled or times out (SIGINT/SIGTERM), the output so far of every command is printed first; the
+# runner then stops the commands.
 set -uo pipefail
 
 if [ $# -eq 0 ] || [ $(( $# % 2 )) -ne 0 ]; then
@@ -30,6 +32,16 @@ while [ $# -gt 0 ]; do
   pids+=("$!")
   shift 2
 done
+
+on_stop() {
+  for i in "${!names[@]}"; do
+    echo "::group::${names[$i]} (stopped)"
+    cat "$logs/$i.log"
+    echo "::endgroup::"
+  done
+  exit 1
+}
+trap on_stop INT TERM
 
 failed=0
 for i in "${!names[@]}"; do

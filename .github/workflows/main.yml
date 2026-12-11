@@ -59,12 +59,10 @@ jobs:
         id: setup
         uses: ./.github/actions/setup
 
-      - name: Run Linter
-        run: forge fmt --check
-
-      # Four forge processes side by side, each with its own output (out*/, cache*/), log group and exit code (see
-      # .github/scripts/parallel.sh). They cannot share out/: `forge test` compiles its own set of files with another
-      # Solar version than the full build (script 046 pins 0.8.36), so it would write to out/ at the same time.
+      # Five forge processes side by side, each with its own log group and exit code (see .github/scripts/parallel.sh):
+      # a failure in one (formatting, for example) does not stop or hide the others, and fails the job.
+      # The builds do not share out/: `forge test` compiles its own set of files with another Solar version than the
+      # full build (script 046 pins 0.8.36), so it would write to out/ at the same time. Each gets its own out*/, cache*/.
       # A variable at the start of a command applies to that command only.
       #   - Solar compiles everything (contracts, tests and scripts).
       #   - The invariant campaigns are short (`lite` profile), for LidoARM and EthenaARM. The full ones (`ci`
@@ -72,11 +70,11 @@ jobs:
       #   - solc compiles the contracts only and checks the sizes of the bytecode that gets deployed.
       #     LidoARM/OriginARM are skipped: they sit at/over the EIP-170 runtime limit and are being superseded by
       #     MultiAssetARM, so they should not gate CI.
-      # A formatting error must not hide a build or test failure: this step still runs, and the job fails.
-      - name: Build (Solar), unit tests, invariant tests [lite] and contract sizes (solc)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      - name: Lint, build (Solar), unit tests, invariant tests [lite] and contract sizes (solc)
         run: |
           bash .github/scripts/parallel.sh \
+            'Lint' \
+            'forge fmt --check' \
             'Build of contracts, tests and scripts (Solar)' \
             'forge build --use "$SOLAR"' \
             'Unit tests' \
