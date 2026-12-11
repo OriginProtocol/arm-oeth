@@ -39,7 +39,11 @@ request action. LP withdrawals still depend on the ARM's available USDC liquidit
    confirms. Ethena's relayer burns USDe and pays the USDC atomically. The
    authorization and signature check both require the live USDe cross-price floor,
    rounded up to the nearest USDC atomic unit. At a cross price of 0.999, 1 million
-   USDe requires a net payout of at least 999,000 USDC.
+   USDe requires a net payout of at least 999,000 USDC. The adapter owner can
+   discount this floor with `setFloorTolerance`, up to 20 bps and zero by
+   default, to absorb Ethena's redeem fee without lowering the mark. At 1 bp,
+   5 million USDe requires 4,994,500.50 USDC instead of 4,995,000. A settlement
+   below the mark steps NAV down by that shortfall at the claim.
 4. After execution, claim through the ARM. Claims cover a whole FIFO prefix and pay
    the sum of the quoted USDC amounts. A later cross-price increase can invalidate a
    quote that has yet to settle. Executed orders remain claimable.

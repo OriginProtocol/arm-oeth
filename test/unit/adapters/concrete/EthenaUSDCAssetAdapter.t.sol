@@ -662,6 +662,32 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         arm.claimBaseAssetRedeem(address(usde), 1_000_000e18);
     }
 
+    function test_FloorTolerance_OwnerDiscountsTheFloorWithinTheCap() public {
+        vm.prank(stranger);
+        vm.expectRevert(bytes4(keccak256("OnlyOwner()")));
+        usdeAdapter.setFloorTolerance(1);
+        vm.expectRevert("Adapter: tolerance too high");
+        usdeAdapter.setFloorTolerance(21);
+
+        // Ethena's 10 bps tier pays 4,994,999.34 USDC on 5 million USDe, 0.66 USDC under the 0.999 mark.
+        usde.mint(address(arm), 5_000_000e18);
+        arm.requestBaseAssetRedeem(address(usde), 5_000_000e18);
+        IEthenaMinting.Order memory order = _order(usdeAdapter, 5_000_000e18, 4_994_999.34e6, 1);
+        assertEq(usdeAdapter.minimumRedeemUSDC(0), 4_995_000e6);
+        vm.expectRevert("Adapter: below cross price");
+        usdeAdapter.authorizeOrder(0, order);
+
+        usdeAdapter.setFloorTolerance(1);
+        assertEq(usdeAdapter.minimumRedeemUSDC(0), 4_994_500.5e6);
+        usdeAdapter.authorizeOrder(0, order);
+        bytes32 orderHash = minting.hashOrder(order);
+        assertTrue(usdeAdapter.isValidSignature(orderHash, "") == IERC1271.isValidSignature.selector);
+
+        // Removing the tolerance invalidates the authorization again.
+        usdeAdapter.setFloorTolerance(0);
+        assertFalse(usdeAdapter.isValidSignature(orderHash, "") == IERC1271.isValidSignature.selector);
+    }
+
     function test_QuoteFloorRoundsUpFromGrossPendingUSDC() public {
         uint128 amount = 1e18 + 1e12;
         usde.mint(address(arm), amount);

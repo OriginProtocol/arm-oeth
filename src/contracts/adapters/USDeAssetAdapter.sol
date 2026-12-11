@@ -20,6 +20,8 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
 
     uint256 private constant USDE_SCALE = 1e12;
     uint256 private constant PRICE_SCALE = 1e36;
+    /// @notice Maximum owner-set discount on the settlement floor. 20 = 20 bps = 0.2%.
+    uint256 public constant MAX_FLOOR_TOLERANCE_BPS = 20;
     /// @notice Maximum underlying per redemption request. 10_000_000e18 = 10 million USDe.
     uint256 public constant MAX_USDE_PER_REQUEST = 10_000_000e18;
     /// @notice USDC ARM proxy that queues redemptions and receives settlement proceeds.
@@ -49,6 +51,8 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     mapping(uint128 => bool) public reservedNonces;
     /// @dev Request ID plus one for each authorized order hash. Zero means no stored authorization.
     mapping(bytes32 => uint256) private orderRequestIdsPlusOne;
+    /// @notice Owner-set discount on the settlement floor. 1 = 1 bp. Zero keeps the floor at the cross price.
+    uint16 public floorToleranceBps;
 
     modifier onlyARM() {
         require(msg.sender == arm, "Adapter: only ARM");
@@ -87,11 +91,23 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     );
     event OrderCancelled(uint256 indexed requestId, bytes32 indexed orderHash);
     event RedeemUnwound(uint256 indexed requestId, uint256 usdeAmount, uint256 assetsExpected);
+    event FloorToleranceUpdated(uint16 floorToleranceBps);
 
     /// @param _operator Operator that approves RFQs.
     function initialize(address _operator) external initializer {
         _initOwnableOperable(_operator);
         usde.forceApprove(address(minting), type(uint256).max);
+    }
+
+    /// @notice Set the discount applied to the cross-price floor, to absorb Ethena's redeem fee.
+    /// @dev A settlement can then land below the mark by at most this discount, which steps NAV down at the claim.
+    /// @param newFloorToleranceBps Discount in basis points, up to MAX_FLOOR_TOLERANCE_BPS. 1 = 1 bp.
+    function setFloorTolerance(uint16 newFloorToleranceBps) external onlyOwner {
+        require(newFloorToleranceBps <= MAX_FLOOR_TOLERANCE_BPS, "Adapter: tolerance too high");
+
+        floorToleranceBps = newFloorToleranceBps;
+
+        emit FloorToleranceUpdated(newFloorToleranceBps);
     }
 
     /// @notice Returns the settlement token.
@@ -190,7 +206,8 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         }
     }
 
-    /// @notice Current minimum net payout in USDC units. At 0.999, 1 million USDe requires 999,000 USDC.
+    /// @notice Current minimum net payout in USDC units. At 0.999 and no tolerance, 1 million USDe requires
+    ///         999,000 USDC.
     /// @param requestId Queued redemption to value at its base asset's current ARM cross price.
     /// @return The minimum net USDC payout in six-decimal units.
     function minimumRedeemUSDC(uint256 requestId) external view returns (uint256) {
@@ -200,15 +217,18 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         return _minimumRedeemUSDC(request.usdeAmount);
     }
 
-    /// @dev Apply the registered base asset's live cross price to gross USDC.
+    /// @dev Apply the registered base asset's live cross price to gross USDC, then the owner's tolerance.
     ///      Round up because the ARM marks the aggregate pending balance.
+    ///      At 0.999 and 1 bp, 5 million USDe requires 4,994,500.50 USDC instead of 4,995,000.
     /// @param usdeAmount Rounded underlying amount in 18-decimal units. 1e18 = 1 USDe.
     /// @return Minimum net payout in 6-decimal USDC units. 1e6 = 1 USDC.
     function _minimumRedeemUSDC(uint256 usdeAmount) internal view returns (uint256) {
         (,,,, uint128 crossPrice,,,, address adapter) = IARMBaseAssets(arm).baseAssetConfigs(address(usde));
         require(adapter == address(this) && crossPrice > 0, "Adapter: base not registered");
 
-        return Math.mulDiv(usdeAmount / USDE_SCALE, crossPrice, PRICE_SCALE, Math.Rounding.Ceil);
+        uint256 floor = Math.mulDiv(usdeAmount / USDE_SCALE, crossPrice, PRICE_SCALE, Math.Rounding.Ceil);
+
+        return Math.mulDiv(floor, 10_000 - floorToleranceBps, 10_000, Math.Rounding.Ceil);
     }
 
     /// @dev Ethena truncates RFQ amounts to nine significant digits, e.g. 1,000.123459 to 1,000.12345 USDe.
