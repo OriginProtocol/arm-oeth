@@ -38,8 +38,13 @@ Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check`
 - Exceptions that stay on solc 0.8.36:
   - Medusa (EthenaARM, nightly CI only): crytic-compile under Solar is untested. The Foundry EthenaARM invariants
     (`make test-invariant-ethena` and their CI step) run on Solar.
-  - The nightly CI run (`schedule`) builds and tests everything with solc, as a safety net for tests that pass
-    wrongly under Solar.
+  - The nightly CI run (`.github/workflows/nightly.yml`) tests everything with solc, as a safety net for tests that
+    pass wrongly under Solar.
+- CI reads the Foundry, Solar and solc versions from the `Makefile` (`FOUNDRY`, `SOLAR`, `SOLC`): bump them there
+  and nowhere else.
+- On pull requests, CI runs the fork and smoke tests on a mainnet block pinned for about a day
+  (`FORK_BLOCK_NUMBER_MAINNET`), with the RPC responses cached, and runs them again on the latest block if they
+  fail there. The nightly run always forks the latest block.
 - Smoke tests run with isolation off (`FOUNDRY_ISOLATE=false`, set by `make test-smoke`, `make test` and CI): on
   forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode. This is independent of the compiler.
   `make coverage`, `make gas`, `make snapshot` and `pnpm test` skip the smoke tests.

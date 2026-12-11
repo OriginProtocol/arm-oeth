@@ -19,6 +19,10 @@ DEPLOY_BASE     := --account deployerKey --sender $(DEPLOYER_ADDRESS) --broadcas
 SOLAR           := solar:0.3.1
 SOLC            := 0.8.36
 
+# Foundry release used by `make install` and by CI. CI reads FOUNDRY, SOLAR and SOLC from this file
+# (.github/actions/setup), so this is the only place to bump them.
+FOUNDRY         := v1.10.1
+
 # FOUNDRY_SOLC / DAPP_SOLC from the shell or .env override `--use`, so never pass them to forge.
 unexport FOUNDRY_SOLC FOUNDRY_SOLC_VERSION DAPP_SOLC DAPP_SOLC_VERSION
 
@@ -54,7 +58,7 @@ default:
 	forge build --use $(SOLAR)
 
 install:
-	foundryup --install v1.10.1
+	foundryup --install $(FOUNDRY)
 	forge soldeer install
 	pnpm install
 

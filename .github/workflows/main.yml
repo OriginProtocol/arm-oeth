@@ -1,82 +1,86 @@
 name: ARM
+
+# Fast checks, on every pull request and every push to main. Everything compiles with Solar.
+# The slow checks (solc cross-check, full invariant campaigns, Medusa) are in nightly.yml.
 on:
   pull_request:
     types: [opened, reopened, synchronize]
+    # Nothing below is read by forge: a change limited to these paths does not start the workflow.
+    paths-ignore: &not-solidity
+      - '**.md'
+      - 'docs/**'
+      - 'src/js/**'
+      - 'test/js/**'
+      - 'src/abis/**'
+      - '.claude/**'
+      - '.agents/**'
   push:
     branches:
       - main
-  schedule:
-    # Daily at 6:00 AM UTC
-    - cron: '0 6 * * *'
+    paths-ignore: *not-solidity
   workflow_dispatch:
     # Manual trigger from GitHub UI
 
-# security/LOW: scope GITHUB_TOKEN to read-only and remove the
-# workflow-wide env export. Steps that genuinely need the token can
-# pass it explicitly via `env:` on that step. Smallest viable scope
-# for a read-mostly CI workflow.
+# security/LOW: scope GITHUB_TOKEN to read-only. Steps that genuinely need the token can
+# pass it explicitly via `env:` on that step. Smallest viable scope for a read-mostly CI workflow.
 permissions:
   contents: read
 
-env:
-  # Increase available memory for node to reduce ganache crashes
-  # https://nodejs.org/api/cli.html#cli_max_old_space_size_size_in_megabytes
-  NODE_OPTIONS: --max_old_space_size=4096
-  # Deployment compiler, keep in sync with SOLC in the Makefile (and the versions below with SOLAR/SOLC).
-  SOLC: 0.8.36
-  # Compiler for builds and tests: Solar on PRs, pushes and manual runs; solc on the nightly run, as a safety
-  # net for tests that pass wrongly under Solar (it may serve block.timestamp/number from an earlier read
-  # after vm.warp/vm.roll). Medusa and the contract size gate ignore this and use SOLC.
-  TEST_COMPILER: ${{ github.event_name == 'schedule' && '0.8.36' || 'solar:0.3.1' }}
+# A new push to a pull request cancels the run of the previous one. Other runs (pushes to main, manual) each
+# get their own group, so none of them is cancelled or left pending.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job starts with the same two steps:
+#   - Checkout: plain git instead of actions/checkout, which saves about 2s per job (no action to download,
+#     no post step). The token is only passed to this one fetch and nothing is written to .git/config.
+#   - Setup environment: restores forge, the compilers and the dependencies from one cache, and exports SOLAR
+#     and SOLC (read from the Makefile) for the `--use` flags.
 jobs:
   # ╔══════════════════════════════════════════════════════════════════════════════╗
-  # ║                                  LINTER                                      ║
+  # ║                               LINT AND BUILD                                 ║
   # ╚══════════════════════════════════════════════════════════════════════════════╝
-  lint:
-    name: Contracts Linter
+  build:
+    name: Lint and Build
     runs-on: ubuntu-latest
-    # Skip on scheduled runs (only need to lint on actual code changes)
-    if: github.event_name != 'schedule'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Setup environment
+      - &checkout
+        name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git -c init.defaultBranch=main init -q .
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - &setup
+        name: Setup environment
         uses: ./.github/actions/setup
 
       - name: Run Linter
         run: forge fmt --check
 
-  # ╔══════════════════════════════════════════════════════════════════════════════╗
-  # ║                                   BUILD                                      ║
-  # ╚══════════════════════════════════════════════════════════════════════════════╝
-  build:
-    name: Contracts Build
-    runs-on: ubuntu-latest
-    # Skip on scheduled runs
-    if: github.event_name != 'schedule'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Setup environment
-        uses: ./.github/actions/setup
-        with:
-          install-pnpm: 'true'
-
-      - name: Compile all contracts
-        # Tests, scripts and contracts, once, with Solar (this job does not run on the nightly schedule).
-        run: forge build --use "$TEST_COMPILER"
-
-      - name: Ensure contract sizes are within limits (solc)
-        # Compiles the contracts only, with solc, and checks the sizes of the bytecode that gets deployed.
-        # out/ and cache/ are wiped first: forge would otherwise reuse the Solar artifacts of the previous step.
-        # LidoARM/OriginARM are skipped: they sit at/over the EIP-170 runtime limit and are
-        # being superseded by MultiAssetARM, so they should not gate CI.
+      - name: Compile all contracts (Solar) and ensure contract sizes are within limits (solc)
+        # Two builds side by side, each in its own output directory:
+        #   - Solar compiles everything (tests, scripts and contracts). Its output is printed at the end.
+        #   - solc compiles the contracts only and checks the sizes of the bytecode that gets deployed.
+        #     LidoARM/OriginARM are skipped: they sit at/over the EIP-170 runtime limit and are
+        #     being superseded by MultiAssetARM, so they should not gate CI.
+        if: ${{ !cancelled() }}
         run: |
-          rm -rf out cache
-          forge build --use "$SOLC" --sizes --skip "test/**" --skip "script/**" --skip "*/forge-std/*" --skip "**/LidoARM.sol" --skip "**/OriginARM.sol"
+          forge build --use "$SOLAR" > "$RUNNER_TEMP/solar-build.log" 2>&1 &
+          sizes=0
+          forge build --use "$SOLC" --sizes --out out-solc --cache-path cache-solc \
+            --skip "test/**" --skip "script/**" --skip "*/forge-std/*" --skip "**/LidoARM.sol" --skip "**/OriginARM.sol" || sizes=$?
+          solar=0
+          wait $! || solar=$?
+          echo "::group::Solar build of tests, scripts and contracts (exit code $solar)"
+          cat "$RUNNER_TEMP/solar-build.log"
+          echo "::endgroup::"
+          [ "$solar" = 0 ] || echo "::error::The Solar build of tests, scripts and contracts failed"
+          [ "$sizes" = 0 ] || echo "::error::The solc build failed or a contract is over the size limit"
+          [ "$solar" = 0 ] && [ "$sizes" = 0 ]
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              CONCRETE TESTS                                  ║
@@ -84,142 +88,64 @@ jobs:
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
-    # Also runs on the nightly schedule: that run compiles with solc (TEST_COMPILER) and cross-checks the
-    # unit tests against Solar.
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Setup environment
-        uses: ./.github/actions/setup
-        with:
-          install-pnpm: 'true'
+      - *checkout
+      - *setup
 
       - name: Run unit tests
-        run: forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress --mp 'test/unit/**'
+        run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/unit/**'
 
+  # Fork and smoke tests run on a block pinned for the day, with the RPC responses cached (see the fork-test
+  # action). If they fail there they run again on the latest block, so a deployment newer than the pinned block
+  # cannot fail a pull request. The nightly run always uses the latest block.
   fork-tests:
     name: Fork Tests
     runs-on: ubuntu-latest
     env:
       MAINNET_URL: ${{ secrets.MAINNET_URL }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Setup environment
-        uses: ./.github/actions/setup
-        with:
-          install-pnpm: 'true'
+      - *checkout
+      - *setup
 
       - name: Run fork tests
-        run: forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress --mp 'test/fork/**'
+        uses: ./.github/actions/fork-test
+        with:
+          suite: fork
+          run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/fork/**'
 
   smoke-tests:
     name: Smoke Tests
     runs-on: ubuntu-latest
     env:
       MAINNET_URL: ${{ secrets.MAINNET_URL }}
+      # Isolation off: on forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode.
+      FOUNDRY_ISOLATE: 'false'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Setup environment
-        uses: ./.github/actions/setup
-        with:
-          install-pnpm: 'true'
+      - *checkout
+      - *setup
 
       - name: Run smoke tests
-        # Isolation off: on forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode.
-        env:
-          FOUNDRY_ISOLATE: 'false'
-        run: forge build --use "$TEST_COMPILER" && forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress --mp 'test/smoke/**'
+        uses: ./.github/actions/fork-test
+        with:
+          suite: smoke
+          # The smoke tests deploy the script artifacts from out/, so the scripts are built first.
+          run: |
+            forge build --use "$SOLAR" script
+            forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/smoke/**'
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              INVARIANT TESTS                                 ║
   # ╚══════════════════════════════════════════════════════════════════════════════╝
-  # Profile selection:
-  #   - ci:   schedule, workflow_dispatch (full runs; Medusa fuzzing only runs here)
-  #   - lite: pull_request, push (including main; the nightly schedule already runs ci on main daily)
-
-  invariant-tests-LidoARM:
-    name: Invariant Tests - LidoARM
+  # Short campaigns (`lite` profile) for LidoARM and EthenaARM. The full ones (`ci` profile) and Medusa run nightly.
+  invariant-tests:
+    name: Invariant Tests
     runs-on: ubuntu-latest
     env:
-      FOUNDRY_PROFILE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'ci' || 'lite' }}
+      FOUNDRY_PROFILE: lite
+      FOUNDRY_INVARIANT_FAIL_ON_REVERT: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Setup environment
-        uses: ./.github/actions/setup
+      - *checkout
+      - *setup
 
-      - name: Run invariant tests (LidoARM) [${{ env.FOUNDRY_PROFILE }}]
-        run: |
-          FOUNDRY_INVARIANT_FAIL_ON_REVERT=true \
-          FOUNDRY_MATCH_CONTRACT=FuzzerFoundry_LidoARM \
-          forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress
-
-  invariant-tests-EthenaARM:
-    name: Invariant Tests - EthenaARM
-    runs-on: ubuntu-latest
-    env:
-      FOUNDRY_PROFILE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'ci' || 'lite' }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Setup environment
-        uses: ./.github/actions/setup
-
-      - name: Run invariant tests (EthenaARM) [${{ env.FOUNDRY_PROFILE }}]
-        run: |
-          FOUNDRY_INVARIANT_FAIL_ON_REVERT=true \
-          FOUNDRY_MATCH_CONTRACT=FuzzerFoundry_EthenaARM \
-          forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress
-
-      # Medusa fuzzing (only on full runs)
-      - name: Set up Python
-        if: env.FOUNDRY_PROFILE == 'ci'
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-
-      - name: Install Crytic Compile
-        if: env.FOUNDRY_PROFILE == 'ci'
-        # Pinned so a new PyPI release cannot change the compiler Medusa drives.
-        # To bump: take the latest version from https://pypi.org/project/crytic-compile/
-        # and re-check test/invariants/EthenaARM/medusa.json against the Medusa release used below.
-        run: pip install crytic-compile==0.4.2
-
-      - name: Install Medusa (pinned release binary)
-        if: env.FOUNDRY_PROFILE == 'ci'
-        env:
-          # To bump: pick the newest non-prerelease tag (`gh release list -R crytic/medusa --limit 5`),
-          # then set MEDUSA_SHA256 to the `digest` of its medusa-linux-x64.tar.gz asset
-          # (`gh release view <tag> -R crytic/medusa --json assets`). Change both together.
-          MEDUSA_VERSION: v1.5.1
-          MEDUSA_SHA256: ddfe1517ae9028ef9fc331b00f5a6a9d5406f3fcd11a715d60c6b6fb3e4546d3
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/medusa-linux-x64.tar.gz"
-          curl -fsSL --retry 3 -o "$archive" \
-            "https://github.com/crytic/medusa/releases/download/${MEDUSA_VERSION}/medusa-linux-x64.tar.gz"
-          echo "${MEDUSA_SHA256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP" medusa
-          mkdir -p "$HOME/.local/bin"
-          install -m 0755 "$RUNNER_TEMP/medusa" "$HOME/.local/bin/medusa"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/medusa" --version
-
-      - name: Run Medusa
-        if: env.FOUNDRY_PROFILE == 'ci'
-        working-directory: test/invariants/EthenaARM/
-        # Medusa stays on solc (crytic-compile under Solar is untested). crytic-compile runs `forge build` itself,
-        # so the compiler is forced through FOUNDRY_SOLC (which overrides any `--use`). out/ and cache/ are wiped
-        # first: forge would otherwise reuse the Solar artifacts of the Foundry invariant step above.
-        env:
-          FOUNDRY_SOLC: ${{ env.SOLC }}
-        run: |
-          rm -rf ../../../out ../../../cache
-          medusa fuzz --timeout 1800 --seq-len 500 --fail-fast
+      - name: Run invariant tests [lite]
+        run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mc '^FuzzerFoundry_(LidoARM|EthenaARM)$'

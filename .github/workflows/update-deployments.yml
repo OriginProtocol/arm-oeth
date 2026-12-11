@@ -19,6 +19,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          # script/automation/find_gov_prop_execution_timestamp.sh calls cast
+          cast: 'true'
 
       - name: Run governance metadata update
         env:
