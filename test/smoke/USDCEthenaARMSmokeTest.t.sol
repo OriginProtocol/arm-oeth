@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {AbstractSmokeTest} from "./AbstractSmokeTest.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
 import {Proxy} from "contracts/Proxy.sol";
-import {AbstractEthenaUSDCAssetAdapter} from "contracts/adapters/AbstractEthenaUSDCAssetAdapter.sol";
+import {USDeAssetAdapter} from "contracts/adapters/USDeAssetAdapter.sol";
 import {SUSDeAssetAdapter} from "contracts/adapters/SUSDeAssetAdapter.sol";
-import {IERC20, IStakedUSDe, IEthenaMinting} from "contracts/Interfaces.sol";
+import {IERC20, IAssetAdapter, IStakedUSDe, IEthenaMinting} from "contracts/Interfaces.sol";
 import {Mainnet} from "contracts/utils/Addresses.sol";
 
 interface IEthenaSmokeAdmin {
@@ -25,7 +26,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
     IERC20 internal usdc;
     IERC20 internal usde;
     IStakedUSDe internal susde;
-    AbstractEthenaUSDCAssetAdapter internal usdeAdapter;
+    USDeAssetAdapter internal usdeAdapter;
     SUSDeAssetAdapter internal susdeAdapter;
     IEthenaMinting internal minting;
 
@@ -35,28 +36,31 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         usdc = IERC20(Mainnet.USDC);
         usde = IERC20(Mainnet.USDE);
         susde = IStakedUSDe(Mainnet.SUSDE);
-        usdeAdapter = AbstractEthenaUSDCAssetAdapter(resolver.resolve("USDC_ARM_USDE_ADAPTER"));
+        usdeAdapter = USDeAssetAdapter(resolver.resolve("USDC_ARM_USDE_ADAPTER"));
         susdeAdapter = SUSDeAssetAdapter(resolver.resolve("USDC_ARM_SUSDE_ADAPTER"));
         minting = IEthenaMinting(Mainnet.ETHENA_MINTING);
     }
 
     function test_usde_deploymentConfig() external view {
         _checkConfig(usde, usdeAdapter, true);
+        assertEq(usdeAdapter.arm(), address(arm), "adapter ARM");
+        assertEq(address(usdeAdapter.usde()), Mainnet.USDE, "adapter USDe");
+        assertEq(address(usdeAdapter.minting()), Mainnet.ETHENA_MINTING, "adapter minting contract");
+        assertEq(usde.allowance(address(usdeAdapter), address(minting)), type(uint256).max, "Ethena USDe allowance");
     }
 
     function test_susde_deploymentConfig() external view {
         _checkConfig(IERC20(address(susde)), susdeAdapter, false);
+        assertEq(susdeAdapter.arm(), address(arm), "adapter ARM");
+        assertEq(address(susdeAdapter.usde()), Mainnet.USDE, "adapter USDe");
+        assertEq(usde.allowance(address(susdeAdapter), address(minting)), 0, "sUSDe has no Ethena minting allowance");
         assertEq(address(susdeAdapter.susde()), Mainnet.SUSDE, "sUSDe immutable");
     }
 
-    function _checkConfig(IERC20 base, AbstractEthenaUSDCAssetAdapter adapter, bool expectedPegged) internal view {
-        assertEq(adapter.arm(), address(arm), "adapter ARM");
+    function _checkConfig(IERC20 base, IAssetAdapter adapter, bool expectedPegged) internal view {
         assertEq(adapter.asset(), Mainnet.USDC, "adapter liquidity asset");
-        assertEq(address(adapter.usde()), Mainnet.USDE, "adapter USDe");
-        assertEq(address(adapter.minting()), Mainnet.ETHENA_MINTING, "adapter minting contract");
         assertGt(Proxy(payable(address(adapter))).implementation().code.length, 0, "implementation has code");
         assertEq(base.allowance(address(arm), address(adapter)), type(uint256).max, "ARM base allowance");
-        assertEq(usde.allowance(address(adapter), address(minting)), type(uint256).max, "Ethena USDe allowance");
 
         (,,,,,, bool pegged, uint8 decimals, address registered) = arm.baseAssetConfigs(address(base));
         assertEq(registered, address(adapter), "registered adapter");
@@ -129,22 +133,59 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
     }
 
     function test_usde_ethenaSettlementCycle() external {
-        _settlementCycle(usde, usdeAdapter, false);
+        _settlementCycle(usde, usdeAdapter);
     }
 
-    function test_susde_zeroDay_ethenaSettlementCycle() external {
+    function test_susde_zeroDay_redeemsUSDeImmediately() external {
         vm.prank(IEthenaSmokeAdmin(Mainnet.SUSDE).owner());
         IEthenaSmokeAdmin(Mainnet.SUSDE).setCooldownDuration(0);
-        _settlementCycle(IERC20(address(susde)), susdeAdapter, false);
+        uint256 id = susdeAdapter.totalRequests();
+        deal(address(susde), address(arm), susde.balanceOf(address(arm)) + 1_000e18);
+        uint256 pending = _pending(IERC20(address(susde)));
+        uint256 mark = arm.totalAssets();
+        uint256 beforeUSDe = usde.balanceOf(address(arm));
+        vm.prank(arm.owner());
+        (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(address(susde), 1_000e18);
+        assertEq(shares, 1_000e18);
+        assertEq(expected, 0);
+        assertGt(usde.balanceOf(address(arm)) - beforeUSDe, 1_000e18);
+        assertEq(_pending(IERC20(address(susde))), pending);
+        assertEq(susdeAdapter.totalRequests(), id);
+        assertApproxEqAbs(arm.totalAssets(), mark, 2);
     }
 
-    function test_susde_oneDayCooldown_ethenaSettlementCycle() external {
+    function test_susde_oneDayCooldown_claimsUSDe() external {
         vm.prank(IEthenaSmokeAdmin(Mainnet.SUSDE).owner());
         IEthenaSmokeAdmin(Mainnet.SUSDE).setCooldownDuration(1 days);
-        _settlementCycle(IERC20(address(susde)), susdeAdapter, true);
+        _susdeClaimCycle(1 days);
     }
 
-    function _settlementCycle(IERC20 base, AbstractEthenaUSDCAssetAdapter adapter, bool nativeCooldown) internal {
+    function _susdeClaimCycle(uint256 wait) internal {
+        uint256 id = susdeAdapter.totalRequests();
+        vm.skip(susdeAdapter.nextPendingIndex() != id, "An existing FIFO request precedes the smoke request");
+        deal(address(susde), address(arm), susde.balanceOf(address(arm)) + 1_000e18);
+        uint256 pending = _pending(IERC20(address(susde)));
+        vm.prank(arm.owner());
+        (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(address(susde), 1_000e18);
+        assertEq(_pending(IERC20(address(susde))), pending + expected);
+        vm.warp(block.timestamp + wait);
+        assertTrue(susdeAdapter.isClaimable(id));
+        uint256 mark = arm.totalAssets();
+        uint256 beforeUSDe = usde.balanceOf(address(arm));
+        uint256 beforeUSDC = usdc.balanceOf(address(arm));
+        vm.prank(arm.owner());
+        (uint256 claimed, uint256 originalExpected, uint256 received) = arm.claimBaseAssetRedeem(address(susde), shares);
+        assertEq(claimed, shares);
+        assertEq(originalExpected, expected);
+        assertEq(received, 0);
+        assertEq((usde.balanceOf(address(arm)) - beforeUSDe) / 1e12, expected);
+        assertEq(usdc.balanceOf(address(arm)), beforeUSDC);
+        assertEq(_pending(IERC20(address(susde))), pending);
+        assertEq(susdeAdapter.nextPendingIndex(), id + 1);
+        assertApproxEqAbs(arm.totalAssets(), mark, 1);
+    }
+
+    function _settlementCycle(IERC20 base, USDeAssetAdapter adapter) internal {
         uint256 id = adapter.totalRequests();
         vm.skip(adapter.nextPendingIndex() != id, "An existing FIFO request precedes the smoke request");
 
@@ -158,12 +199,6 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         uint256 beforeAdapterUSDe = usde.balanceOf(address(adapter));
         uint256 beforeAdapterUSDC = usdc.balanceOf(address(adapter));
         (uint256 amount, uint256 expected) = _queueAndCheck(base, adapter, id);
-
-        if (nativeCooldown) {
-            vm.warp(block.timestamp + 1 days);
-            vm.prank(adapter.owner());
-            SUSDeAssetAdapter(address(adapter)).claimUnstake(id);
-        }
 
         assertEq(usde.balanceOf(address(adapter)), beforeAdapterUSDe + amount, "USDe ready for settlement");
         uint128 nonce = type(uint64).max;
@@ -189,7 +224,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         assertEq(usdc.balanceOf(address(adapter)), beforeAdapterUSDC, "adapter USDC returned to its baseline");
     }
 
-    function _queueAndCheck(IERC20 base, AbstractEthenaUSDCAssetAdapter adapter, uint256 id)
+    function _queueAndCheck(IERC20 base, USDeAssetAdapter adapter, uint256 id)
         internal
         returns (uint256 amount, uint256 expected)
     {
@@ -201,8 +236,8 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         vm.prank(arm.owner());
         (uint256 requested, uint256 assetsExpected) = arm.requestBaseAssetRedeem(address(base), 1_000e18);
         {
-            (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
-            assertEq(queuedShares, requested, "queued shares");
+            (uint256 queuedAmount,,,) = adapter.requests(id);
+            assertEq(queuedAmount, requested, "queued shares");
             amount = queuedAmount;
         }
         expected = amount / 1e12;
@@ -216,7 +251,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
 
     function _claimAndCheck(
         IERC20 base,
-        AbstractEthenaUSDCAssetAdapter adapter,
+        USDeAssetAdapter adapter,
         uint256 id,
         uint256 expected,
         IEthenaMinting.Order memory order
@@ -226,7 +261,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         uint256 beforeEthenaAssets = _ethenaAssetValue();
         uint256 beforePending = _pending(base);
         uint256 beforeUSDC = usdc.balanceOf(address(arm));
-        (uint256 queuedShares,,,,,,) = adapter.requests(id);
+        (uint256 queuedShares,,,) = adapter.requests(id);
         vm.prank(arm.owner());
         (uint256 claimed, uint256 originalExpected, uint256 received) =
             arm.claimBaseAssetRedeem(address(base), queuedShares);
@@ -239,9 +274,12 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         );
         assertEq(_pending(base), beforePending - expected, "request removed from pending assets");
         assertEq(adapter.nextPendingIndex(), id + 1, "FIFO advanced");
-        (uint256 remaining,,,,,,) = adapter.requests(id);
+        (uint256 remaining,,,) = adapter.requests(id);
         assertEq(remaining, 0, "request cleared");
-        assertFalse(adapter.approvedOrders(minting.hashOrder(order)), "authorization cleared");
+        assertFalse(
+            adapter.isValidSignature(minting.hashOrder(order), "") == IERC1271.isValidSignature.selector,
+            "authorization cleared"
+        );
     }
 
     function _toUSDC(IERC20 base, uint256 shares) internal view returns (uint256) {

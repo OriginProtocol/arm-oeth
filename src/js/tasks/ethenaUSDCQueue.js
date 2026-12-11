@@ -1,6 +1,5 @@
 const {
   Contract,
-  ZeroAddress,
   ZeroHash,
   formatUnits,
   parseUnits,
@@ -21,6 +20,20 @@ const {
 } = require("../utils/ethenaUSDC");
 const log = require("../utils/logger")("task:ethenaUSDCQueue");
 
+// Top bit of the claim's shares argument: the USDe adapter unwinds that FIFO head.
+const UNWIND_CLAIM_FLAG = 1n << 255n;
+
+const SUSDE_ADAPTER_ABI = [
+  "function arm() view returns (address)",
+  "function asset() view returns (address)",
+  "function usde() view returns (address)",
+  "function susde() view returns (address)",
+  "function totalRequests() view returns (uint256)",
+  "function nextPendingIndex() view returns (uint256)",
+  "function requests(uint256) view returns (uint256 shares,uint256 assetsExpected,address unstaker)",
+  "function isClaimable(uint256) view returns (bool)",
+];
+
 const context = async (options) => {
   const { signer, arm } = options;
   const base = await resolveArmBase(options);
@@ -30,29 +43,31 @@ const context = async (options) => {
     getAddress(base.liquidityAddress) !== getAddress(mainnet.USDC)
   )
     throw new Error("Expected a USDC ARM Ethena base asset");
-  const adapter = new Contract(base.config.adapter, ADAPTER_ABI, signer);
+  const isSUSDe = base.baseSymbol === "SUSDE";
+  const adapter = new Contract(
+    base.config.adapter,
+    isSUSDe ? SUSDE_ADAPTER_ABI : ADAPTER_ABI,
+    signer,
+  );
   if (
     getAddress(await adapter.arm()) !== getAddress(await arm.getAddress()) ||
     getAddress(await adapter.asset()) !== getAddress(mainnet.USDC) ||
     getAddress(await adapter.usde()) !== getAddress(mainnet.USDe) ||
-    getAddress(await adapter.minting()) !== getAddress(mainnet.ethenaMinting)
+    (isSUSDe
+      ? getAddress(await adapter.susde()) !== getAddress(mainnet.sUSDe)
+      : getAddress(await adapter.minting()) !==
+        getAddress(mainnet.ethenaMinting))
   )
     throw new Error("Unexpected Ethena USDC adapter configuration");
   return {
     ...options,
     ...base,
     adapter,
-    minting: new Contract(mainnet.ethenaMinting, MINTING_ABI, signer),
-    susde: new Contract(
-      mainnet.sUSDe,
-      [
-        "function cooldownDuration() view returns (uint24)",
-        "function cooldowns(address) view returns (uint104 cooldownEnd,uint152 underlyingAmount)",
-      ],
-      signer,
-    ),
+    ...(!isSUSDe && {
+      minting: new Contract(mainnet.ethenaMinting, MINTING_ABI, signer),
+      api: createEthenaClient(),
+    }),
     provider: signer.provider,
-    api: createEthenaClient(),
     confirm: logTxDetails,
     log,
     logError: options.logError ?? console.error,
@@ -73,6 +88,18 @@ const requestForContext = async (
           liquidityDecimals: 6,
         });
   if (!amount) return;
+  // Ethena nets a fixed cost out of each redeem, so a small USDe request cannot clear the floor.
+  const minimumUSDe = parseUnits((options.usdeMinAmount ?? 0).toString(), 18);
+  if (
+    ctx.baseSymbol === "USDE" &&
+    options.amount === undefined &&
+    amount < minimumUSDe
+  ) {
+    ctx.log(
+      `Skipping ${formatUnits(amount, 18)} USDE redemption: below the ${formatUnits(minimumUSDe, 18)} USDE request minimum`,
+    );
+    return;
+  }
   const requestRedeem = ctx.arm.requestBaseAssetRedeem;
   let sharesRequested;
   try {
@@ -98,23 +125,32 @@ const requestForContext = async (
 const requestEthenaUSDCWithdrawals = async (options) =>
   requestForContext(await context(options), options);
 
+// A FIFO head below this size cannot absorb Ethena's fixed redeem cost. Once its quote is below the
+// floor it would block every request behind it, so return its USDe to the ARM instead of waiting.
+const unwindSmallHead = async (ctx, id, request) => {
+  const minimum = parseUnits((ctx.unwindBelow ?? 0).toString(), 18);
+  if (
+    request.usdeAmount >= minimum ||
+    BigInt(id) !== (await ctx.adapter.nextPendingIndex())
+  )
+    return false;
+  ctx.log(
+    `Ethena request ${id}: ${formatUnits(request.usdeAmount, 18)} USDE quote stays below the ARM cross-price floor; unwinding to the ARM`,
+  );
+  await ctx.confirm(
+    await ctx.arm.claimBaseAssetRedeem(
+      ctx.baseAddress,
+      UNWIND_CLAIM_FLAG | BigInt(id),
+    ),
+    "unwindBaseAssetRedeem",
+  );
+  return true;
+};
+
 // One request is a resumable state machine. API success alone never marks it settled.
 const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
-  let request = initialRequest;
+  const request = initialRequest;
   let block = await ctx.provider.getBlock("latest");
-  if (request.unstaker !== ZeroAddress) {
-    const blockTag = { blockTag: block.number };
-    const cooldown = await ctx.susde.cooldowns(request.unstaker, blockTag);
-    if (
-      BigInt(block.timestamp) < cooldown.cooldownEnd &&
-      (await ctx.susde.cooldownDuration(blockTag)) > 0n
-    ) {
-      ctx.log(`Ethena request ${id} is still cooling down`);
-      return;
-    }
-    await ctx.confirm(await ctx.adapter.claimUnstake(id), "claimUnstake");
-    request = await ctx.adapter.requests(id);
-  }
   let order;
   if (request.orderHash !== ZeroHash) {
     order = await recoverOrder({ ...ctx, id, request });
@@ -160,6 +196,7 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
       ttl: ctx.orderTtl,
     });
     if (!order) {
+      if (await unwindSmallHead(ctx, id, request)) return;
       ctx.log(
         `Ethena request ${id}: quote below the ARM cross-price floor; awaiting a better quote`,
       );
@@ -174,7 +211,7 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
   if (await ctx.adapter.orderExecuted(id)) return;
   const current = await ctx.adapter.requests(id);
   if (
-    current.shares === 0n ||
+    current.usdeAmount === 0n ||
     current.orderHash !== (await ctx.minting.hashOrder(order))
   )
     return;
@@ -197,7 +234,7 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
 
 const settleRequest = async (ctx, id) => {
   const request = await ctx.adapter.requests(id);
-  if (request.shares === 0n || (await ctx.adapter.orderExecuted(id)))
+  if (request.usdeAmount === 0n || (await ctx.adapter.orderExecuted(id)))
     return false;
   await settleUnexecutedRequest(ctx, id, request);
   return true;
@@ -205,6 +242,10 @@ const settleRequest = async (ctx, id) => {
 
 const settlePendingRequests = async (ctx, { maxRequests } = {}) => {
   const limit = positiveInteger(maxRequests ?? 20, "maxRequests", 1000);
+  if (ctx.baseSymbol === "SUSDE") {
+    await claimReadyRequests(ctx, { maxRequests: limit });
+    return;
+  }
   const total = await ctx.adapter.totalRequests();
   let id = await ctx.adapter.nextPendingIndex();
   let attempts = 0;
@@ -251,7 +292,8 @@ const claimReadyRequests = async (
   { minAmount = 100, maxRequests = 20 } = {},
 ) => {
   const limit = positiveInteger(maxRequests, "maxRequests", 1000);
-  const minimum = parseUnits(minAmount.toString(), 6);
+  const isSUSDe = ctx.baseSymbol === "SUSDE";
+  const minimum = isSUSDe ? 0n : parseUnits(minAmount.toString(), 6);
   if (minimum < 0n) throw new Error("minAmount must be non-negative");
   // Pin queue reads so concurrent workers cannot produce a mixed FIFO snapshot.
   const blockTag = { blockTag: await ctx.provider.getBlockNumber() };
@@ -261,17 +303,24 @@ const claimReadyRequests = async (
   let received = 0n;
   let claimed = 0;
   for (let id = start; id < total && id < start + BigInt(limit); id++) {
-    if (!(await ctx.adapter.orderExecuted(id, blockTag))) break;
+    const ready = isSUSDe
+      ? await ctx.adapter.isClaimable(id, blockTag)
+      : await ctx.adapter.orderExecuted(id, blockTag);
+    if (!ready) break;
     const request = await ctx.adapter.requests(id, blockTag);
-    if (request.shares === 0n)
+    // A USDe request's shares are its USDe amount. sUSDe requests store the burned shares.
+    const requestShares = isSUSDe ? request.shares : request.usdeAmount;
+    if (requestShares === 0n)
       throw new Error(`Missing Ethena FIFO request ${id}`);
-    shares += request.shares;
-    received += request.usdcAmount;
+    shares += requestShares;
+    if (!isSUSDe) received += request.usdcAmount;
     claimed++;
   }
   if (shares === 0n || received < minimum) {
     ctx.log(
-      `Only ${formatUnits(received, 6)} USDC claimable in the Ethena FIFO prefix`,
+      isSUSDe
+        ? "No sUSDe requests are claimable at the FIFO head"
+        : `Only ${formatUnits(received, 6)} USDC claimable in the Ethena FIFO prefix`,
     );
     return 0;
   }

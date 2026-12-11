@@ -34,6 +34,12 @@ action({
         "Threshold above which a withdrawal request is triggered (token units).",
         1000,
         types.float,
+      )
+      .addOptionalParam(
+        "usdeMinAmount",
+        "Minimum USDe request. Smaller requests cannot absorb Ethena's fixed redeem cost (USDe units).",
+        "5000",
+        types.string,
       ),
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
@@ -49,6 +55,7 @@ action({
         armName: "USDC",
         minAmount: args.minAmount,
         thresholdAmount: args.thresholdAmount,
+        usdeMinAmount: args.usdeMinAmount,
       },
     });
   },
