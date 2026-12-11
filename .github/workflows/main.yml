@@ -72,7 +72,7 @@ jobs:
       #     MultiAssetARM, so they should not gate CI.
       - name: Lint, build (Solar), unit tests, invariant tests [lite] and contract sizes (solc)
         run: |
-          bash .github/scripts/parallel.sh \
+          exec bash .github/scripts/parallel.sh \
             'Lint' \
             'forge fmt --check' \
             'Build of contracts, tests and scripts (Solar)' \
