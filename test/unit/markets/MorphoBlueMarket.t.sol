@@ -227,13 +227,16 @@ contract Unit_MorphoBlueMarket_Test is Test {
         // Seed borrowing without removing mock liquidity. 10% simple first-order interest over the warp.
         morpho.setTotals(params, 1_000e6, uint128(shares), 500e6, 0.1e18);
         irm.setRate(1e17 / 100);
-        vm.warp(block.timestamp + 100);
+        // Warp to absolute timestamps: `block.timestamp` may be read only once per function by the
+        // compiler, in which case a second `block.timestamp + 100` would not move time forward.
+        uint256 start = block.timestamp;
+        vm.warp(start + 100);
 
         assertGt(wrapper.convertToAssets(shares), 1_000e6);
         // A 10% protocol fee dilutes the wrapper relative to a fee-free projection.
         uint256 netAssets = wrapper.convertToAssets(shares);
         morpho.setTotals(params, 1_000e6, uint128(shares), 500e6, 0);
-        vm.warp(block.timestamp + 100);
+        vm.warp(start + 200);
         uint256 grossAssets = wrapper.convertToAssets(shares);
         assertLt(netAssets, grossAssets);
     }
