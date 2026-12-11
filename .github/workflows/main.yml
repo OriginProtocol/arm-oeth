@@ -37,6 +37,10 @@ concurrency:
 #     it). The token goes to curl on stdin, never into a file, an argument or the log.
 #   - Setup environment: restores forge, the compilers and the dependencies from one cache, and exports SOLAR
 #     and SOLC (read from the Makefile) for the `--use` flags. Jobs that only compile with Solar leave solc out.
+#
+# Each job keeps its build output (out*/, cache*/) in the same cache as the toolchain (setup's `build` input, saved
+# by ./.github/actions/save-build at the end of the job), so a run whose sources did not change compiles nothing
+# and one whose sources changed compiles only those files. forge decides from the content hash of every file.
 jobs:
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                               LINT AND BUILD                                 ║
@@ -55,11 +59,11 @@ jobs:
             | curl --fail --silent --show-error --location --retry 3 --max-time 60 -H @- \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" \
             | tar -xz --strip-components=1
-      - &setup-solar
-        name: Setup environment
+      - name: Setup environment
         uses: ./.github/actions/setup
         with:
           solc: 'false'
+          build: lint-and-build
 
       - name: Run Linter
         run: forge fmt --check
@@ -68,6 +72,11 @@ jobs:
       - name: Compile all contracts, tests and scripts (Solar)
         if: ${{ !cancelled() }}
         run: forge build --use "$SOLAR"
+
+      - &save-build
+        name: Save build
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/save-build
 
   # solc compiles the contracts only and checks the sizes of the bytecode that gets deployed, on its own machine so
   # it does not compete with the Solar build for the CPU. LidoARM/OriginARM are skipped: they sit at/over the
@@ -79,11 +88,15 @@ jobs:
       - *checkout
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          build: contract-sizes
 
       - name: Ensure contract sizes are within limits (solc)
         run: |
           forge build --use "$SOLC" --sizes --out out-solc --cache-path cache-solc \
             --skip "test/**" --skip "script/**" --skip "*/forge-std/*" --skip "**/LidoARM.sol" --skip "**/OriginARM.sol"
+
+      - *save-build
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              CONCRETE TESTS                                  ║
@@ -93,10 +106,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - *checkout
-      - *setup-solar
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          solc: 'false'
+          build: unit
 
       - name: Run unit tests
         run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/unit/**'
+
+      - *save-build
 
   # Fork and smoke tests run on a block pinned for the day, with the RPC responses cached (see the fork-test
   # action). If they fail there they run again on the latest block, so a deployment newer than the pinned block
@@ -108,13 +127,19 @@ jobs:
       MAINNET_URL: ${{ secrets.MAINNET_URL }}
     steps:
       - *checkout
-      - *setup-solar
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          solc: 'false'
+          build: fork
 
       - name: Run fork tests
         uses: ./.github/actions/fork-test
         with:
           suite: fork
           run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/fork/**'
+
+      - *save-build
 
   smoke-tests:
     name: Smoke Tests
@@ -125,7 +150,11 @@ jobs:
       FOUNDRY_ISOLATE: 'false'
     steps:
       - *checkout
-      - *setup-solar
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          solc: 'false'
+          build: smoke
 
       - name: Run smoke tests
         uses: ./.github/actions/fork-test
@@ -135,6 +164,8 @@ jobs:
           run: |
             forge build --use "$SOLAR" script
             forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/smoke/**'
+
+      - *save-build
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              INVARIANT TESTS                                 ║
@@ -148,7 +179,13 @@ jobs:
       FOUNDRY_INVARIANT_FAIL_ON_REVERT: 'true'
     steps:
       - *checkout
-      - *setup-solar
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          solc: 'false'
+          build: invariant
 
       - name: Run invariant tests [lite]
         run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mc '^FuzzerFoundry_(LidoARM|EthenaARM)$'
+
+      - *save-build

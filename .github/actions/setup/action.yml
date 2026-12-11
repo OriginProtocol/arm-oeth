@@ -14,10 +14,17 @@ inputs:
     description: "'true' to also install cast. Left out by default: it is a third of the cache and the tests do not call it."
     required: false
     default: 'false'
+  build:
+    description: >-
+      Name of the build whose output (out*/ and cache*/) is kept in the same cache as the toolchain, so a run whose
+      sources did not change compiles nothing. Empty (the default) keeps no build output. The job saves it with
+      ./.github/actions/save-build after its tests.
+    required: false
+    default: ''
 
 outputs:
   cache-hit:
-    description: "'true' when the toolchain and the dependencies came from the cache"
+    description: "'true' when the toolchain, the dependencies and (with `build`) the build output for these exact sources came from the cache"
     value: ${{ steps.cache.outputs.cache-hit }}
 
 runs:
@@ -32,6 +39,7 @@ runs:
       env:
         WITH_CAST: ${{ inputs.cast == 'true' && 'true' || '' }}
         WITH_SOLC: ${{ inputs.solc != 'false' && 'true' || '' }}
+        BUILD: ${{ inputs.build }}
       run: |
         # The Makefile is the single source for the Foundry, Solar and solc versions.
         read_var() { sed -nE "s/^$1[[:space:]]*:=[[:space:]]*([^[:space:]#]+).*/\1/p" Makefile; }
@@ -46,9 +54,18 @@ runs:
         deps=$(awk '/^\[/ { in_deps = ($0 == "[dependencies]") } in_deps' foundry.toml | sha256sum | cut -c1-16)
         # Without solc the key says `nosolc`, so that cache is never restored where solc is needed.
         if [ -n "$WITH_SOLC" ]; then compilers="${solar/:/-}-solc-$solc"; else compilers="${solar/:/-}-nosolc"; fi
+        key="tools-v1-$RUNNER_OS-$RUNNER_ARCH-foundry-$foundry-$compilers-deps-$deps${WITH_CAST:+-cast}"
         {
           echo "foundry=$foundry"
-          echo "key=tools-v1-$RUNNER_OS-$RUNNER_ARCH-foundry-$foundry-$compilers-deps-$deps${WITH_CAST:+-cast}"
+          echo "key=$key"
+          if [ -n "$BUILD" ]; then
+            # The build output only matches these exact sources: every tracked .sol file and foundry.toml. A cache
+            # saved for other sources is still restored through restore-keys (the newest one for this build), and
+            # forge recompiles only the files whose content changed since.
+            sources=$(find src test script -name '*.sol' -type f -print0 | sort -z | xargs -0 sha256sum | cat - foundry.toml | sha256sum | cut -c1-16)
+            echo "build-prefix=build-$BUILD-$key-"
+            echo "build-key=build-$BUILD-$key-$sources"
+          fi
         } >> "$GITHUB_OUTPUT"
         # Later steps compile with `--use "$SOLAR"` or `--use "$SOLC"`.
         { echo "SOLAR=$solar"; echo "SOLC=$solc"; } >> "$GITHUB_ENV"
@@ -68,14 +85,19 @@ runs:
           ~/.foundry/solar
           ${{ inputs.solc != 'false' && '~/.svm' || '' }}
           dependencies
-        key: ${{ steps.versions.outputs.key }}
+          ${{ inputs.build != '' && 'out*' || '' }}
+          ${{ inputs.build != '' && 'cache*' || '' }}
+        key: ${{ steps.versions.outputs.build-key || steps.versions.outputs.key }}
+        restore-keys: |
+          ${{ steps.versions.outputs.build-prefix }}
+          ${{ inputs.build != '' && steps.versions.outputs.key || '' }}
 
     # ────────────────────────────────────────────────────────────────────────────
     # Cold path: install everything, then save the cache
     # ────────────────────────────────────────────────────────────────────────────
     - name: Install Foundry
       id: install-foundry
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: steps.cache.outputs.cache-matched-key == ''
       # Release downloads can fail transiently (for example, HTTP 618).
       # Retry once below while keeping attestation verification enabled.
       continue-on-error: true
@@ -97,7 +119,7 @@ runs:
         cache: false
 
     - name: Install dependencies and compilers
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: steps.cache.outputs.cache-matched-key == ''
       shell: bash
       env:
         KEEP: ${{ inputs.cast == 'true' && 'cast' || 'forge' }}
@@ -122,8 +144,9 @@ runs:
         # Keep forge (and cast when asked for): drop the other binaries of the release (anvil, chisel, foundryup, ...).
         find "$HOME/.foundry/bin" "$HOME/.foundry/versions" ! -type d ! -name forge ! -name "$KEEP" -delete
 
+    # With `build`, the job saves the cache itself after compiling (save-build action), toolchain included.
     - name: Save toolchain and dependencies
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: steps.cache.outputs.cache-matched-key == '' && inputs.build == ''
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -136,6 +159,19 @@ runs:
 
     - name: Show Forge version
       shell: bash
+      env:
+        BUILD: ${{ inputs.build }}
+        KEY: ${{ steps.versions.outputs.build-key }}
+        HIT: ${{ steps.cache.outputs.cache-hit }}
+        SVM: ${{ inputs.solc != 'false' && '~/.svm' || '' }}
       run: |
-        echo "Toolchain cache: ${{ steps.cache.outputs.cache-hit == 'true' && 'hit' || 'miss, installed from scratch' }}"
+        # For ./.github/actions/save-build: what to save, under which key, and whether it is already saved.
+        if [ -n "$BUILD" ]; then
+          {
+            echo "BUILD_CACHE_KEY=$KEY"
+            echo "BUILD_CACHE_HIT=$HIT"
+            printf 'BUILD_CACHE_PATHS<<EOF\n~/.foundry/bin\n~/.foundry/versions\n~/.foundry/solar\n%s\ndependencies\nout*\ncache*\nEOF\n' "$SVM"
+          } >> "$GITHUB_ENV"
+        fi
+        echo "Cache: ${{ steps.cache.outputs.cache-matched-key || 'miss, toolchain installed from scratch' }}"
         forge --version
