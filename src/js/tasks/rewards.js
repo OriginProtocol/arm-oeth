@@ -11,7 +11,6 @@ const { logTxDetails } = require("../utils/txLogger");
 const log = require("../utils/logger")("task:rewards");
 const legacyMarketDeployments = {
   Lido: "MORPHO_MARKET_MEVCAPITAL",
-  EtherFi: "MORPHO_MARKET_ETHERFI",
 };
 
 async function claimMerklRewards(marketVaultAddress, signer) {

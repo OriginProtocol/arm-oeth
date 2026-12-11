@@ -15,7 +15,6 @@ const LEGACY_ARM_ABI = [
   "function withdrawsClaimed() view returns (uint256)",
   "function baseAsset() view returns (address)",
   "function DELAY_REQUEST() view returns (uint256)",
-  "function claimEtherFiWithdrawals(uint256[])",
   "function claimBaseWithdrawals(uint8)",
   "function claimLidoWithdrawals(uint256[],uint256[])",
   "function claimOriginWithdrawals(uint256[]) returns (uint256)",
@@ -24,7 +23,6 @@ const LEGACY_ARM_ABI = [
   "function lidoWithdrawalQueueAmount() view returns (uint256)",
   "function liquidityAsset() view returns (address)",
   "function lastRequestTimestamp() view returns (uint32)",
-  "function requestEtherFiWithdrawal(uint256) returns (uint256)",
   "function requestBaseWithdrawal(uint256)",
   "function requestLidoWithdrawals(uint256[]) returns (uint256[])",
   "function requestOriginWithdrawal(uint256) returns (uint256)",
@@ -38,7 +36,6 @@ const LEGACY_ARM_ABI = [
 
 const ARM_BASES = {
   Lido: { defaultBase: "STETH", liquidity: "WETH" },
-  EtherFi: { defaultBase: "EETH", liquidity: "WETH" },
   Ethena: { defaultBase: "SUSDE", liquidity: "USDE" },
   Oeth: { defaultBase: "OETH", liquidity: "WETH" },
   Origin: { defaultBase: "OS", liquidity: "WS" },
@@ -362,9 +359,6 @@ const requestBaseAssetWithdrawal = async ({
     }
     return legacyArm.requestLidoWithdrawals(requestAmounts);
   }
-  if (baseContext.armName === "EtherFi") {
-    return legacyArm.requestEtherFiWithdrawal(amount);
-  }
   if (baseContext.armName === "Oeth" || baseContext.armName === "Origin") {
     return legacyArm.requestOriginWithdrawal(amount);
   }
@@ -394,9 +388,6 @@ const claimBaseAssetWithdrawal = async ({
   const legacyArm = baseContext.compatibleArm.connect(signer);
   if (baseContext.armName === "Lido" || baseContext.baseSymbol === "STETH") {
     return legacyArm.claimLidoWithdrawals(requestIds, hintIds);
-  }
-  if (baseContext.armName === "EtherFi") {
-    return legacyArm.claimEtherFiWithdrawals(requestIds);
   }
   if (baseContext.armName === "Oeth" || baseContext.armName === "Origin") {
     return legacyArm.claimOriginWithdrawals(requestIds);

@@ -16,10 +16,6 @@ const { allocate, collectFees, setARMBuffer } = require("./admin");
 const { claimMerklRewards, collectMorphoRewards } = require("./rewards");
 const { requestLidoWithdrawals, claimLidoWithdrawals } = require("./lidoQueue");
 const {
-  requestEtherFiWithdrawals,
-  claimEtherFiWithdrawals,
-} = require("./etherfiQueue");
-const {
   requestEthenaWithdrawals,
   claimEthenaWithdrawals,
   ethenaWithdrawStatus,
@@ -68,7 +64,7 @@ subtask(
 )
   .addParam(
     "arm",
-    "Name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
+    "Name of the ARM. eg Lido, Origin, Ethena, USDC or WETH",
     "Lido",
     types.string,
   )
@@ -480,7 +476,7 @@ task("redeemAll").setAction(async (_, __, runSuper) => {
 subtask("depositARM", "Deposit to an ARM and receive ARM LP tokens")
   .addParam(
     "arm",
-    "Name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
+    "Name of the ARM. eg Lido, Origin, Ethena, USDC or WETH",
     "Lido",
     types.string,
   )
@@ -505,7 +501,7 @@ task("depositARM").setAction(async (_, __, runSuper) => {
 subtask("requestRedeemARM", "Request redeem from an ARM")
   .addParam(
     "arm",
-    "Name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
+    "Name of the ARM. eg Lido, Origin, Ethena, USDC or WETH",
     "Lido",
     types.string,
   )
@@ -524,7 +520,7 @@ task("requestRedeemARM").setAction(async (_, __, runSuper) => {
 subtask("claimRedeemARM", "Claim from a previously requested ARM redeem")
   .addParam(
     "arm",
-    "Name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
+    "Name of the ARM. eg Lido, Origin, Ethena, USDC or WETH",
     "Lido",
     types.string,
   )
@@ -540,7 +536,7 @@ task("claimRedeemARM").setAction(async (_, __, runSuper) => {
 subtask("setLiquidityProviderCaps", "Set deposit cap for liquidity providers")
   .addParam(
     "arm",
-    "Name of the ARM. eg Lido, EtherFi, Ethena, USDC or WETH",
+    "Name of the ARM. eg Lido, Ethena, USDC or WETH",
     undefined,
     types.string,
   )
@@ -564,7 +560,7 @@ task("setLiquidityProviderCaps").setAction(async (_, __, runSuper) => {
 subtask("setTotalAssetsCap", "Set total assets cap")
   .addParam(
     "arm",
-    "Name of the ARM. eg Lido, EtherFi, Ethena, USDC or WETH",
+    "Name of the ARM. eg Lido, Ethena, USDC or WETH",
     undefined,
     types.string,
   )
@@ -686,7 +682,7 @@ task("lidoWithdrawStatus").setAction(async (_, __, runSuper) => {
 subtask("collectFees", "Collect the performance fees from an ARM")
   .addOptionalParam(
     "arm",
-    "The name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
+    "The name of the ARM. eg Lido, Origin, Ethena, USDC or WETH",
     "Lido",
     types.string,
   )
@@ -704,7 +700,7 @@ task("collectFees").setAction(async (_, __, runSuper) => {
 subtask("collectRewards", "Collect rewards")
   .addParam(
     "arm",
-    "The ARM to collect rewards for: Lido, EtherFi, or USDC",
+    "The ARM to collect rewards for: Lido or USDC",
     undefined,
     types.string,
   )
@@ -732,7 +728,7 @@ task("collectRewards").setAction(async (_, __, runSuper) => {
 subtask("allocate", "Allocate to/from the active lending market")
   .addOptionalParam(
     "arm",
-    "The name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
+    "The name of the ARM. eg Lido, Origin, Ethena, USDC or WETH",
     "Origin",
     types.string,
   )
@@ -769,7 +765,7 @@ task("allocate").setAction(async (_, __, runSuper) => {
 subtask("setARMBuffer", "Set the ARM buffer percentage")
   .addParam(
     "arm",
-    "The name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
+    "The name of the ARM. eg Lido, Origin, Ethena, USDC or WETH",
     undefined,
     types.string,
   )
@@ -788,83 +784,6 @@ subtask("setARMBuffer", "Set the ARM buffer percentage")
     await setARMBuffer({ signer, arm: armContract, buffer, execute });
   });
 task("setARMBuffer").setAction(async (_, __, runSuper) => {
-  return runSuper();
-});
-
-// EtherFi
-
-subtask(
-  "requestEtherFiWithdrawals",
-  "Request withdrawals from the EtherFi withdrawal queue",
-)
-  .addOptionalParam(
-    "amount",
-    "Exact amount of eETH to withdraw. (default: all)",
-    undefined,
-    types.float,
-  )
-  .addOptionalParam(
-    "thresholdAmount",
-    "Minimum amount of base assets that will be withdrawn if liquidity is available in the ARM or active market",
-    12,
-    types.float,
-  )
-  .addOptionalParam(
-    "minAmount",
-    "Minimum amount of base assets that will be withdrawn if no liquidity is available in the ARM or active market",
-    0.03,
-    types.float,
-  )
-  .addOptionalParam(
-    "base",
-    "Base asset symbol to withdraw. eg EETH or WEETH",
-    undefined,
-    types.string,
-  )
-  .setAction(async (taskArgs) => {
-    const signer = await getSigner();
-    const eeth = await resolveAsset("EETH");
-
-    const armContract = await resolveArmContract("EtherFi");
-
-    await requestEtherFiWithdrawals({
-      ...taskArgs,
-      signer,
-      eeth,
-      arm: armContract,
-      armName: "EtherFi",
-    });
-  });
-task("requestEtherFiWithdrawals").setAction(async (_, __, runSuper) => {
-  return runSuper();
-});
-
-subtask("claimEtherFiWithdrawals", "Claim requested withdrawals from EtherFi")
-  .addOptionalParam(
-    "id",
-    "Request identifier. (default: all)",
-    undefined,
-    types.string,
-  )
-  .addOptionalParam(
-    "base",
-    "Base asset symbol to claim. eg EETH or WEETH",
-    undefined,
-    types.string,
-  )
-  .setAction(async (taskArgs) => {
-    const signer = await getSigner();
-
-    const armContract = await resolveArmContract("EtherFi");
-
-    await claimEtherFiWithdrawals({
-      ...taskArgs,
-      signer,
-      arm: armContract,
-      armName: "EtherFi",
-    });
-  });
-task("claimEtherFiWithdrawals").setAction(async (_, __, runSuper) => {
   return runSuper();
 });
 
@@ -1000,7 +919,7 @@ task("snapMarket").setAction(async (_, __, runSuper) => {
 subtask("snap", "Take a snapshot of the an ARM")
   .addOptionalParam(
     "arm",
-    "The name of the ARM. eg Lido, Origin, EtherFi, Ethena, USDC or WETH",
+    "The name of the ARM. eg Lido, Origin, Ethena, USDC or WETH",
     "Lido",
     types.string,
   )
@@ -1116,7 +1035,7 @@ task("tenderlyUpload").setAction(async (_, __, runSuper) => {
 subtask("claimMerklRewards", "Claim Merkl rewards for Morpho markets")
   .addOptionalParam(
     "arm",
-    "Name of the ARM. eg Lido, EtherFi, Origin or WETH",
+    "Name of the ARM. eg Lido, Origin or WETH",
     "Lido",
     types.string,
   )
