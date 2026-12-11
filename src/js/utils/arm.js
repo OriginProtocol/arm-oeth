@@ -36,7 +36,6 @@ const LEGACY_ARM_ABI = [
 
 const ARM_BASES = {
   Lido: { defaultBase: "STETH", liquidity: "WETH" },
-  EtherFi: { defaultBase: "EETH", liquidity: "WETH" },
   Ethena: { defaultBase: "SUSDE", liquidity: "USDE" },
   Oeth: { defaultBase: "OETH", liquidity: "WETH" },
   Origin: { defaultBase: "OS", liquidity: "WS" },

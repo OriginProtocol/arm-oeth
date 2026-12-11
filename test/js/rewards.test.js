@@ -64,3 +64,12 @@ test("collectRewards accepts an explicit USDC wrapper without reading the active
   assert.equal(collectRewards.mock.callCount(), 1);
   assert.deepEqual(collectRewards.mock.calls[0].arguments, [[token]]);
 });
+
+test("the retired standalone EtherFi ARM is rejected by name", async () => {
+  for (const arm of ["EtherFi", "etherfi", "ether_fi", "ether-fi"]) {
+    await assert.rejects(
+      collectMorphoRewards({ arm, signer: {} }),
+      /EtherFi ARM is retired/,
+    );
+  }
+});

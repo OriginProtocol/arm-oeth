@@ -36,7 +36,7 @@ const scaleTo18 = (value, decimals) => value * 10n ** BigInt(18 - decimals);
  *
  * @param {*} options
  * signer - ethers signer to send transactions
- * arm - name of the ARM. eg Lido, EtherFi, Ethena, OETH
+ * arm - name of the ARM. eg Lido, Ethena, OETH
  * fee - basis points from mid price or spread if using offset
  * tolerance - basis points difference between current and target prices to trigger an update
  * buyPrice - target buy price (optional if midPrice or market data is provided)
