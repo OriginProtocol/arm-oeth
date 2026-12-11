@@ -7,7 +7,6 @@ const { getKyberPrices } = require("../utils/kyber");
 const { getUniswapV3SpotPrices } = require("../utils/uniswap");
 const { getSigner } = require("../utils/signers");
 const { getFluidSpotPrices } = require("../utils/fluid");
-const { mainnet } = require("../utils/addresses");
 const { resolveAddress } = require("../utils/assets");
 const { convertToAsset, convertReth } = require("../utils/pricing");
 const { resolveArmBase } = require("../utils/arm");
@@ -827,54 +826,6 @@ const logFluidPrices = async (options, armPrices, poolName) => {
   return marketPrices;
 };
 
-const logWrappedEtherFiPrices = async ({ amount, armPrices }) => {
-  const wrappedEtherFi = await ethers.getContractAt(
-    ["function getEETHByWeETH(uint256) external view returns (uint256)"],
-    mainnet.weETH,
-  );
-  const wrappedEtherFiScaled = parseUnits(amount.toString(), 18);
-  const etherFiAmount =
-    await wrappedEtherFi.getEETHByWeETH(wrappedEtherFiScaled);
-  const wrapperPrice = (etherFiAmount * parseUnits("1")) / wrappedEtherFiScaled;
-  console.log(
-    `\nEther.fi wrapper (weETH) price: ${formatUnits(wrapperPrice, 18)} weETH/eETH`,
-  );
-
-  // Get weETH/WETH prices from 1Inch
-  const oneInch = await get1InchPrices(
-    amount,
-    {
-      liquid: mainnet.WETH,
-      base: mainnet.weETH,
-    },
-    10n,
-    1,
-  );
-  const adjustedMarketPrices = {
-    ...oneInch,
-    buyPrice: (oneInch.buyPrice * parseUnits("1")) / wrapperPrice,
-    sellPrice: (oneInch.sellPrice * parseUnits("1")) / wrapperPrice,
-    midPrice: (oneInch.midPrice * parseUnits("1")) / wrapperPrice,
-  };
-
-  await logMarketPrices({
-    amount,
-    marketPrices: adjustedMarketPrices,
-    armPrices,
-    pair: "weETH->eUSD->WETH",
-    marketName: "1Inch wrapped eETH (weETH) prices adjusted back to eETH",
-  });
-
-  console.log(
-    `\nBest buy : ${
-      armPrices.sellPrice < adjustedMarketPrices.buyPrice ? "Origin" : "1Inch"
-    }`,
-  );
-  console.log(
-    `Best sell: ${armPrices.buyPrice > adjustedMarketPrices.sellPrice ? "Origin" : "1Inch"}`,
-  );
-};
-
 module.exports = {
   snapMarket,
   log1InchPrices,
@@ -883,5 +834,4 @@ module.exports = {
   logCurvePrices,
   logUniswapSpotPrices,
   logFluidPrices,
-  logWrappedEtherFiPrices,
 };

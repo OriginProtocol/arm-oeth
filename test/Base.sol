@@ -8,7 +8,6 @@ import {Test} from "forge-std/Test.sol";
 import {Proxy} from "contracts/Proxy.sol";
 import {LidoARM} from "contracts/LidoARM.sol";
 import {EthenaARM} from "contracts/EthenaARM.sol";
-import {EtherFiARM} from "contracts/EtherFiARM.sol";
 import {OriginARM} from "contracts/OriginARM.sol";
 import {EthenaAssetAdapter} from "contracts/adapters/EthenaAssetAdapter.sol";
 import {EtherFiAssetAdapter} from "contracts/adapters/EtherFiAssetAdapter.sol";
@@ -39,12 +38,10 @@ abstract contract Base_Test_ is Test {
     Proxy public lpcProxy;
     Proxy public lidoProxy;
     Proxy public ethenaProxy;
-    Proxy public etherfiProxy;
     Proxy public originARMProxy;
     Proxy public morphoMarketProxy;
     LidoARM public lidoARM;
     EthenaARM public ethenaARM;
-    EtherFiARM public etherfiARM;
     OriginARM public originARM;
     EthenaAssetAdapter public ethenaAssetAdapter;
     EtherFiAssetAdapter public etherfiAssetAdapter;
@@ -112,7 +109,6 @@ abstract contract Base_Test_ is Test {
         _labelNotNull(address(lpcProxy), "LPC PROXY");
         _labelNotNull(address(lidoProxy), "LIDO ARM PROXY");
         _labelNotNull(address(ethenaProxy), "ETHENA ARM PROXY");
-        _labelNotNull(address(etherfiProxy), "ETHERFI ARM PROXY");
         _labelNotNull(address(lidoARM), "LIDO ARM");
         _labelNotNull(address(originARM), "ORIGIN ARM");
         _labelNotNull(address(capManager), "CAP MANAGER");
