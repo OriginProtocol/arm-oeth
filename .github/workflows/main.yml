@@ -26,7 +26,7 @@ env:
   SOLC: 0.8.36
   # Compiler for builds and tests: Solar on PRs, pushes and manual runs; solc on the nightly run, as a safety
   # net for tests that pass wrongly under Solar (it may serve block.timestamp/number from an earlier read
-  # after vm.warp/vm.roll). Medusa and the solc build/size gate ignore this and use SOLC.
+  # after vm.warp/vm.roll). Medusa and the contract size gate ignore this and use SOLC.
   TEST_COMPILER: ${{ github.event_name == 'schedule' && '0.8.36' || 'solar:0.3.1' }}
 
 jobs:
@@ -66,19 +66,17 @@ jobs:
           install-pnpm: 'true'
 
       - name: Compile all contracts
+        # Tests, scripts and contracts, once, with Solar (this job does not run on the nightly schedule).
         run: forge build --use "$TEST_COMPILER"
 
-      - name: Compile all contracts with solc (deployment compiler)
-        # out/ and cache/ are wiped first: forge would otherwise reuse the artifacts of the previous step.
-        run: |
-          rm -rf out cache
-          forge build --use "$SOLC"
-
       - name: Ensure contract sizes are within limits (solc)
-        # Sizes are checked on the solc artifacts of the previous step, the bytecode that gets deployed.
+        # Compiles the contracts only, with solc, and checks the sizes of the bytecode that gets deployed.
+        # out/ and cache/ are wiped first: forge would otherwise reuse the Solar artifacts of the previous step.
         # LidoARM/OriginARM are skipped: they sit at/over the EIP-170 runtime limit and are
         # being superseded by MultiAssetARM, so they should not gate CI.
-        run: forge build --use "$SOLC" --sizes --skip "test/**" --skip "script/**" --skip "*/forge-std/*" --skip "**/LidoARM.sol" --skip "**/OriginARM.sol"
+        run: |
+          rm -rf out cache
+          forge build --use "$SOLC" --sizes --skip "test/**" --skip "script/**" --skip "*/forge-std/*" --skip "**/LidoARM.sol" --skip "**/OriginARM.sol"
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              CONCRETE TESTS                                  ║
