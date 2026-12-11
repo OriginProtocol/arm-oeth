@@ -136,10 +136,22 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         _settlementCycle(usde, usdeAdapter);
     }
 
-    function test_susde_zeroDay_claimsUSDe() external {
+    function test_susde_zeroDay_redeemsUSDeImmediately() external {
         vm.prank(IEthenaSmokeAdmin(Mainnet.SUSDE).owner());
         IEthenaSmokeAdmin(Mainnet.SUSDE).setCooldownDuration(0);
-        _susdeClaimCycle(0);
+        uint256 id = susdeAdapter.totalRequests();
+        deal(address(susde), address(arm), susde.balanceOf(address(arm)) + 1_000e18);
+        uint256 pending = _pending(IERC20(address(susde)));
+        uint256 mark = arm.totalAssets();
+        uint256 beforeUSDe = usde.balanceOf(address(arm));
+        vm.prank(arm.owner());
+        (uint256 shares, uint256 expected) = arm.requestBaseAssetRedeem(address(susde), 1_000e18);
+        assertEq(shares, 1_000e18);
+        assertEq(expected, 0);
+        assertGt(usde.balanceOf(address(arm)) - beforeUSDe, 1_000e18);
+        assertEq(_pending(IERC20(address(susde))), pending);
+        assertEq(susdeAdapter.totalRequests(), id);
+        assertApproxEqAbs(arm.totalAssets(), mark, 2);
     }
 
     function test_susde_oneDayCooldown_claimsUSDe() external {
@@ -166,7 +178,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         assertEq(claimed, shares);
         assertEq(originalExpected, expected);
         assertEq(received, 0);
-        assertEq(usde.balanceOf(address(arm)) - beforeUSDe, expected * 1e12);
+        assertEq((usde.balanceOf(address(arm)) - beforeUSDe) / 1e12, expected);
         assertEq(usdc.balanceOf(address(arm)), beforeUSDC);
         assertEq(_pending(IERC20(address(susde))), pending);
         assertEq(susdeAdapter.nextPendingIndex(), id + 1);

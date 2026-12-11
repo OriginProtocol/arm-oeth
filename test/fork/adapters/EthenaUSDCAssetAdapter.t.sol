@@ -208,7 +208,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         _settle(usdeAdapter, 100e18, 100e18);
     }
 
-    function test_SUSDe_ZeroDay_ReturnsUSDe() public {
+    function test_SUSDe_ZeroDay_RedeemsUSDeImmediately() public {
         vm.prank(IEthenaAdmin(Mainnet.SUSDE).owner());
         IEthenaAdmin(Mainnet.SUSDE).setCooldownDuration(0);
         deal(Mainnet.SUSDE, address(this), 100e18);
@@ -218,19 +218,16 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         // The pinned fork quotes a three-digit USDe amount.
         assertGe(underlying, 100e18);
         assertLt(underlying, 1_000e18);
-        uint256 rounded = underlying / 1e12 * 1e12;
-        uint256 previewShares = susde.previewWithdraw(rounded);
         uint256 beforeUSDe = IERC20(Mainnet.USDE).balanceOf(address(this));
 
         (uint256 shares, uint256 assetsExpected) = susdeAdapter.requestRedeem(100e18);
 
-        assertEq(shares, previewShares, "actual shares burned");
-        assertLt(shares, 100e18, "rounding keeps some sUSDe");
-        assertEq(susde.balanceOf(address(this)), 100e18 - shares, "unused sUSDe retained");
-        assertEq(IERC20(Mainnet.USDE).balanceOf(address(this)), beforeUSDe, "no USDe remainder");
-        assertEq(IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)), rounded, "exact USDe received");
-        assertEq(assetsExpected, rounded / 1e12, "queued USDC value");
-        _claimSUSDe(shares, rounded);
+        assertEq(shares, 100e18, "all shares burned");
+        assertEq(assetsExpected, 0, "nothing pending");
+        assertEq(susde.balanceOf(address(this)), 0, "no sUSDe left");
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(this)) - beforeUSDe, underlying, "USDe paid at request");
+        assertEq(IERC20(Mainnet.USDE).balanceOf(address(susdeAdapter)), 0, "adapter holds nothing");
+        assertEq(susdeAdapter.totalRequests(), 0, "no queue entry");
     }
 
     function test_SUSDe_NativeCooldown_ReturnsUSDe() public {
