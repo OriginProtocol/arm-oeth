@@ -244,8 +244,6 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     /// @param amount Underlying amount before RFQ rounding in 18-decimal units. 1e18 = 1 USDe.
     /// @return Amount rounded down in the same units.
     function _roundRFQAmount(uint256 amount) internal pure returns (uint256) {
-        require(amount <= MAX_USDE_PER_REQUEST, "Adapter: USDe amount exceeds request cap");
-
         uint256 magnitude = Math.log10(amount);
 
         if (magnitude < 9) return amount;
