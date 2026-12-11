@@ -20,6 +20,9 @@ const {
 } = require("../utils/ethenaUSDC");
 const log = require("../utils/logger")("task:ethenaUSDCQueue");
 
+// Top bit of the claim's shares argument: the USDe adapter unwinds that FIFO head.
+const UNWIND_CLAIM_FLAG = 1n << 255n;
+
 const SUSDE_ADAPTER_ABI = [
   "function arm() view returns (address)",
   "function asset() view returns (address)",
@@ -85,6 +88,18 @@ const requestForContext = async (
           liquidityDecimals: 6,
         });
   if (!amount) return;
+  // Ethena nets a fixed cost out of each redeem, so a small USDe request cannot clear the floor.
+  const minimumUSDe = parseUnits((options.usdeMinAmount ?? 0).toString(), 18);
+  if (
+    ctx.baseSymbol === "USDE" &&
+    options.amount === undefined &&
+    amount < minimumUSDe
+  ) {
+    ctx.log(
+      `Skipping ${formatUnits(amount, 18)} USDE redemption: below the ${formatUnits(minimumUSDe, 18)} USDE request minimum`,
+    );
+    return;
+  }
   const requestRedeem = ctx.arm.requestBaseAssetRedeem;
   let sharesRequested;
   try {
@@ -109,6 +124,28 @@ const requestForContext = async (
 
 const requestEthenaUSDCWithdrawals = async (options) =>
   requestForContext(await context(options), options);
+
+// A FIFO head below this size cannot absorb Ethena's fixed redeem cost. Once its quote is below the
+// floor it would block every request behind it, so return its USDe to the ARM instead of waiting.
+const unwindSmallHead = async (ctx, id, request) => {
+  const minimum = parseUnits((ctx.unwindBelow ?? 0).toString(), 18);
+  if (
+    request.usdeAmount >= minimum ||
+    BigInt(id) !== (await ctx.adapter.nextPendingIndex())
+  )
+    return false;
+  ctx.log(
+    `Ethena request ${id}: ${formatUnits(request.usdeAmount, 18)} USDE quote stays below the ARM cross-price floor; unwinding to the ARM`,
+  );
+  await ctx.confirm(
+    await ctx.arm.claimBaseAssetRedeem(
+      ctx.baseAddress,
+      UNWIND_CLAIM_FLAG | BigInt(id),
+    ),
+    "unwindBaseAssetRedeem",
+  );
+  return true;
+};
 
 // One request is a resumable state machine. API success alone never marks it settled.
 const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
@@ -159,6 +196,7 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
       ttl: ctx.orderTtl,
     });
     if (!order) {
+      if (await unwindSmallHead(ctx, id, request)) return;
       ctx.log(
         `Ethena request ${id}: quote below the ARM cross-price floor; awaiting a better quote`,
       );

@@ -516,6 +516,50 @@ test("a below-floor quote leaves the request queued for retry", async () => {
   assert.equal(calls[0].quote, requests[0].usdeAmount);
 });
 
+test("a small below-floor FIFO head is unwound to the ARM instead of blocking the queue", async () => {
+  const { ctx, calls, setMinimumPayout } = fixture();
+  setMinimumPayout(99_900_001n);
+  ctx.arm.claimBaseAssetRedeem = async (base, shares) => {
+    calls.push({ unwound: shares, base });
+    return { name: "unwind" };
+  };
+
+  // A 100 USDe head at the minimum keeps waiting for a better quote.
+  ctx.unwindBelow = "100";
+  await settleRequest(ctx, 0n);
+  assert.equal(
+    calls.some((call) => call.unwound),
+    false,
+  );
+
+  ctx.unwindBelow = "5000";
+  await settleRequest(ctx, 0n);
+  assert.equal(calls.find((call) => call.unwound).unwound, 1n << 255n);
+  assert(calls.includes("confirmed:unwind"));
+});
+
+test("automated USDe requests below the request minimum are skipped", async () => {
+  const { ctx, calls } = fixture();
+  ctx.baseSymbol = "USDE";
+  ctx.arm.requestBaseAssetRedeem = async (base, shares) => {
+    calls.push({ requested: shares, base });
+    return { name: "request" };
+  };
+  ctx.arm.requestBaseAssetRedeem.staticCall = async (base, shares) => [
+    shares,
+    0n,
+  ];
+  const balance = async () => 4_999n * 10n ** 18n;
+  await requestForContext(ctx, { usdeMinAmount: "5000" }, balance);
+  assert.deepEqual(calls, []);
+
+  // An explicit amount is the operator's call, and sUSDe has no RFQ minimum.
+  await requestForContext(ctx, { usdeMinAmount: "5000", amount: "100" });
+  ctx.baseSymbol = "SUSDE";
+  await requestForContext(ctx, { usdeMinAmount: "5000" }, balance);
+  assert.equal(calls.filter((call) => call.requested).length, 2);
+});
+
 test("a tighter floor cancels even a pending order before authorizing a fresh quote", async () => {
   const { ctx, calls, requests, setStatus, setMinimumPayout } = fixture();
   await settleRequest(ctx, 0n);
