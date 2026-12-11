@@ -76,7 +76,7 @@ jobs:
       - name: Build (Solar), unit tests, invariant tests [lite] and contract sizes (solc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
-          .github/scripts/parallel.sh \
+          bash .github/scripts/parallel.sh \
             'Build of contracts, tests and scripts (Solar)' \
             'forge build --use "$SOLAR"' \
             'Unit tests' \

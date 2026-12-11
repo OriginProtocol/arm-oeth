@@ -56,9 +56,11 @@ runs:
         RESTORED: ${{ steps.rpc.outputs.cache-matched-key || 'nothing' }}
       run: |
         cache_size() { if [ -d "$HOME/.foundry/cache/rpc" ]; then du -sb "$HOME/.foundry/cache/rpc" | cut -f1; else echo 0; fi; }
-        before=$(cache_size)
         unset FORK_BLOCK_NUMBER_MAINNET
-        if [ -n "$BLOCK" ]; then echo "Fork pinned at block $BLOCK, RPC cache restored from: $RESTORED"; fi
+        if [ -n "$BLOCK" ]; then
+          echo "Fork pinned at block $BLOCK, RPC cache restored from: $RESTORED"
+          before=$(cache_size)
+        fi
         failed=0
         pinned_ok=true
         while IFS= read -r line; do
@@ -81,9 +83,9 @@ runs:
         done <<< "$RUN"
         # Save the cache under a new key when every command passed on the pinned block and the cache grew by more
         # than 10%. Fuzzed fork tests read a few new slots on every run, which is not worth a save (about 1s).
-        after=$(cache_size)
-        if [ -n "$BLOCK" ] && [ "$pinned_ok" = true ] && [ "$after" -gt $(( before + before / 10 )) ]; then
-          echo "save-key=rpc-$BLOCK-$after" >> "$GITHUB_OUTPUT"
+        if [ -n "$BLOCK" ] && [ "$pinned_ok" = true ]; then
+          after=$(cache_size)
+          if [ "$after" -gt $(( before + before / 10 )) ]; then echo "save-key=rpc-$BLOCK-$after" >> "$GITHUB_OUTPUT"; fi
         fi
         exit "$failed"
 
