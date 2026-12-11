@@ -26,7 +26,7 @@ env:
   SOLC: 0.8.36
   # Compiler for builds and tests: Solar on PRs, pushes and manual runs; solc on the nightly run, as a safety
   # net for tests that pass wrongly under Solar (it may serve block.timestamp/number from an earlier read
-  # after vm.warp/vm.roll). The EthenaARM invariant job and the solc build/size gate ignore this and use SOLC.
+  # after vm.warp/vm.roll). Medusa and the solc build/size gate ignore this and use SOLC.
   TEST_COMPILER: ${{ github.event_name == 'schedule' && '0.8.36' || 'solar:0.3.1' }}
 
 jobs:
@@ -174,14 +174,11 @@ jobs:
       - name: Setup environment
         uses: ./.github/actions/setup
 
-      # The whole EthenaARM job runs on solc: its handlers are shared with Medusa (no vm.getBlockTimestamp) and
-      # rely on block.timestamp after vm.warp, which Solar may serve from an earlier read.
       - name: Run invariant tests (EthenaARM) [${{ env.FOUNDRY_PROFILE }}]
         run: |
-          rm -rf out cache
           FOUNDRY_INVARIANT_FAIL_ON_REVERT=true \
           FOUNDRY_MATCH_CONTRACT=FuzzerFoundry_EthenaARM \
-          forge test --use "$SOLC" --summary --fail-fast --show-progress
+          forge test --use "$TEST_COMPILER" --summary --fail-fast --show-progress
 
       # Medusa fuzzing (only on full runs)
       - name: Set up Python
@@ -220,8 +217,9 @@ jobs:
       - name: Run Medusa
         if: env.FOUNDRY_PROFILE == 'ci'
         working-directory: test/invariants/EthenaARM/
-        # crytic-compile runs `forge build` itself, so the compiler is forced through FOUNDRY_SOLC (which
-        # overrides any `--use`). out/ and cache/ are wiped first so crytic-compile starts from a fresh build.
+        # Medusa stays on solc (crytic-compile under Solar is untested). crytic-compile runs `forge build` itself,
+        # so the compiler is forced through FOUNDRY_SOLC (which overrides any `--use`). out/ and cache/ are wiped
+        # first: forge would otherwise reuse the Solar artifacts of the Foundry invariant step above.
         env:
           FOUNDRY_SOLC: ${{ env.SOLC }}
         run: |

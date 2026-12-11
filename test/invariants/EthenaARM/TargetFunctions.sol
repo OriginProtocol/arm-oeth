@@ -185,7 +185,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
         }
 
         // Fast forward time if needed
-        if (block.timestamp < claimTimestamp) {
+        if (clock.time() < claimTimestamp) {
             if (isConsoleAvailable) {
                 console.log(
                     StdStyle.yellow(
@@ -194,7 +194,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
                                 ">>> Time jump:\t Fast forwarded to: ",
                                 vm.toString(claimTimestamp),
                                 "  (+ ",
-                                vm.toString(claimTimestamp - block.timestamp),
+                                vm.toString(claimTimestamp - clock.time()),
                                 "s)"
                             )
                         )
@@ -597,7 +597,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
         // Ensure time delay has passed
         uint32 lastRequestTimestamp = ethenaAssetAdapter.lastRequestTimestamp();
         uint256 requestDelay = ethenaAssetAdapter.DELAY_REQUEST();
-        if (block.timestamp < lastRequestTimestamp + requestDelay) {
+        if (clock.time() < lastRequestTimestamp + requestDelay) {
             if (isConsoleAvailable) {
                 console.log(
                     StdStyle.yellow(
@@ -606,7 +606,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
                                 ">>> Time jump:\t Fast forwarded to: ",
                                 vm.toString(lastRequestTimestamp + requestDelay),
                                 "  (+ ",
-                                vm.toString((lastRequestTimestamp + requestDelay) - block.timestamp),
+                                vm.toString((lastRequestTimestamp + requestDelay) - clock.time()),
                                 "s)"
                             )
                         )
@@ -641,7 +641,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
         uint256 endTimestamp = cooldown.cooldownEnd;
 
         // Fast forward time if needed
-        if (block.timestamp < endTimestamp) {
+        if (clock.time() < endTimestamp) {
             if (isConsoleAvailable) {
                 console.log(
                     StdStyle.yellow(
@@ -650,7 +650,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
                                 ">>> Time jump:\t Fast forwarded to: ",
                                 vm.toString(endTimestamp),
                                 "  (+ ",
-                                vm.toString(endTimestamp - block.timestamp),
+                                vm.toString(endTimestamp - clock.time()),
                                 "s)"
                             )
                         )
@@ -740,7 +740,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
         if (assume(cooldown.cooldownEnd != 0)) return;
 
         // Fast forward to after cooldown end if needed
-        if (block.timestamp < cooldown.cooldownEnd) {
+        if (clock.time() < cooldown.cooldownEnd) {
             if (isConsoleAvailable) {
                 console.log(
                     StdStyle.yellow(
@@ -749,7 +749,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
                                 ">>> Time jump:\t Fast forwarded to: ",
                                 vm.toString(cooldown.cooldownEnd),
                                 "  (+ ",
-                                vm.toString(cooldown.cooldownEnd - block.timestamp),
+                                vm.toString(cooldown.cooldownEnd - clock.time()),
                                 "s)"
                             )
                         )
@@ -774,7 +774,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
     function targetSUSDeTransferInRewards(uint256 bps) external ensureExchangeRateIncrease ensureTimeIncrease {
         // Ensure enough time has passed since last distribution
         uint256 lastDistribution = susde.lastDistributionTimestamp();
-        if (block.timestamp < 8 hours + lastDistribution) {
+        if (clock.time() < 8 hours + lastDistribution) {
             // Fast forward time to allow rewards distribution
             if (isConsoleAvailable) {
                 console.log(
@@ -784,7 +784,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
                                 ">>> Time jump:\t Fast forwarded to: ",
                                 vm.toString(lastDistribution + 8 hours),
                                 "  (+ ",
-                                vm.toString((lastDistribution + 8 hours) - block.timestamp),
+                                vm.toString((lastDistribution + 8 hours) - clock.time()),
                                 "s)"
                             )
                         )
@@ -892,7 +892,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
 
         // 1. Claim all sUSDe base withdrawals
         // Fast forward time to allow claiming all previous base withdrawals
-        vm.warp(block.timestamp + 7 days);
+        vm.warp(clock.time() + 7 days);
         for (uint256 i; i < unstakerIndices.length; i++) {
             address unstaker = ethenaAssetAdapter.unstakers(uint8(unstakerIndices[i]));
             uint256 shares = ethenaAssetAdapter.requestShares(unstaker);
@@ -911,7 +911,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
         // 3. Claim previous base withdrawals. At this point we shouldn't have any sUSDe left in the ARM.
         if (susdeBalance > 0) {
             // Fast forward time to allow claiming the last base withdrawal
-            vm.warp(block.timestamp + 7 days);
+            vm.warp(clock.time() + 7 days);
             address unstaker = ethenaAssetAdapter.unstakers(uint8(nextIndex));
             uint256 shares = ethenaAssetAdapter.requestShares(unstaker);
             vm.prank(operator);
@@ -938,7 +938,7 @@ abstract contract TargetFunctions is Setup, StdUtils {
         }
 
         // Fast forward time to allow claiming all redemptions
-        vm.warp(block.timestamp + DEFAULT_CLAIM_DELAY);
+        vm.warp(clock.time() + DEFAULT_CLAIM_DELAY);
         uint256 nextWithdrawalIndex = arm.nextWithdrawalIndex();
         for (uint256 i; i < nextWithdrawalIndex; i++) {
             (address user, bool claimed,,,) = arm.withdrawalRequests(i);

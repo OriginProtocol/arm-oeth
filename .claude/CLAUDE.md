@@ -36,9 +36,8 @@ Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check`
 - Deploy and simulate with **solc 0.8.36** only (the `foundry.toml` default): `make deploy-mainnet`, `make simulate`, etc.
   They wipe `out/` and `cache/`, rebuild with solc and check every artifact before running the script.
 - Exceptions that stay on solc 0.8.36:
-  - The EthenaARM invariants (`make test-invariant-ethena`, its CI job, Medusa): the handlers in
-    `test/invariants/EthenaARM` are shared with Medusa (no `vm.getBlockTimestamp`) and read `block.timestamp`
-    after `vm.warp`. `make gas`, `make snapshot` and `pnpm test` skip that fuzzer.
+  - Medusa (EthenaARM, nightly CI only): crytic-compile under Solar is untested. The Foundry EthenaARM invariants
+    (`make test-invariant-ethena` and their CI step) run on Solar.
   - The nightly CI run (`schedule`) builds and tests everything with solc, as a safety net for tests that pass
     wrongly under Solar.
 - Smoke tests run with isolation off (`FOUNDRY_ISOLATE=false`, set by `make test-smoke`, `make test` and CI): on
@@ -52,6 +51,8 @@ Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check`
   not `block.timestamp` / `block.number`. Solar treats them as constant within a function and may reuse a value read
   earlier (even in an earlier branch): `vm.warp(block.timestamp + 100)` twice can move time only once, and a
   `block.timestamp` saved before a warp can read the post-warp value.
+  Exception: the handlers in `test/invariants/EthenaARM` are shared with Medusa, which has no `vm.getBlockTimestamp`.
+  There, read the time with `clock.time()` (`helpers/Clock.sol`, an external call), never `block.timestamp`.
 
 ## Environment Setup
 

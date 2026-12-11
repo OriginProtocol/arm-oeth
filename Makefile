@@ -76,11 +76,10 @@ clean-all: clean clean-crytic
 # ║                                   TESTS                                      ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
-# Base test command. Compiler: Solar, unless the caller passes TEST_COMPILER=$(SOLC).
-TEST_COMPILER   ?= $(SOLAR)
+# Base test command
 test-base:
-	$(call fresh-out,$(TEST_COMPILER))
-	forge test --use $(TEST_COMPILER) --summary --fail-fast --show-progress -vvv
+	$(call fresh-out,$(SOLAR))
+	forge test --use $(SOLAR) --summary --fail-fast --show-progress -vvv
 
 # Run all tests (excluding fuzzers by default). Smoke tests run last through test-smoke: they need a full
 # build first (they deploy script artifacts from out/) and isolation off.
@@ -114,12 +113,9 @@ test-smoke:
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
 # Run a single invariant test: make test-invariant-lido
-# EthenaARM runs on solc: its handlers are shared with Medusa (no vm.getBlockTimestamp) and rely on
-# block.timestamp after vm.warp, which Solar may serve from an earlier read.
 test-invariant-%:
 	$(eval CONTRACT := $(shell echo $* | awk '{print toupper(substr($$0,1,1)) substr($$0,2)}')ARM)
-	FOUNDRY_INVARIANT_FAIL_ON_REVERT=true FOUNDRY_MATCH_CONTRACT=FuzzerFoundry_$(CONTRACT) \
-		$(MAKE) test-base TEST_COMPILER=$(if $(filter ethena,$*),$(SOLC),$(SOLAR))
+	FOUNDRY_INVARIANT_FAIL_ON_REVERT=true FOUNDRY_MATCH_CONTRACT=FuzzerFoundry_$(CONTRACT) $(MAKE) test-base
 
 # Run all invariant tests
 test-invariants:
@@ -142,9 +138,9 @@ coverage-html: coverage
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
 # Gas figures below come from Solar bytecode, not from the solc bytecode that gets deployed.
-# Skipped: the EthenaARM fuzzer (solc only, see test-invariant-%) and the smoke tests (need isolation off,
-# see test-smoke, which would change the gas figures of everything else).
-GAS_SKIP        := --no-match-contract FuzzerFoundry_EthenaARM --no-match-path 'test/smoke/**'
+# Skipped: the smoke tests (need isolation off, see test-smoke, which would change the gas figures of
+# everything else).
+GAS_SKIP        := --no-match-path 'test/smoke/**'
 
 gas:
 	$(call fresh-out,$(SOLAR))
