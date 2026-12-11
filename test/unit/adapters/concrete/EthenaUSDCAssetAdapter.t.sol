@@ -48,7 +48,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
             _proxy(address(new USDeAssetAdapter(address(arm), address(usde), address(usdc), address(minting))))
         );
         susdeAdapter = SUSDeAssetAdapter(
-            _proxy(address(new SUSDeAssetAdapter(address(arm), address(usde), address(usdc), address(susde))))
+            _susdeProxy(address(new SUSDeAssetAdapter(address(arm), address(usde), address(usdc), address(susde))))
         );
         arm.addBaseAsset(address(usde), address(usdeAdapter), 0.998e36, 1e36, 1_000_000e6, 1_000_000e18, 0.999e36, true);
         arm.addBaseAsset(
@@ -76,6 +76,12 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
     function _proxy(address impl) internal returns (address) {
         Proxy proxy = new Proxy();
         proxy.initialize(impl, address(this), abi.encodeCall(USDeAssetAdapter.initialize, (address(this))));
+        return address(proxy);
+    }
+
+    function _susdeProxy(address impl) internal returns (address) {
+        Proxy proxy = new Proxy();
+        proxy.initialize(impl, address(this), abi.encodeCall(SUSDeAssetAdapter.initialize, ()));
         return address(proxy);
     }
 
@@ -156,7 +162,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         MultiAssetARM newArm = _deployARM();
         Proxy proxy = new Proxy();
         SUSDeAssetAdapter adapter = new SUSDeAssetAdapter(address(newArm), address(usde), address(usdc), address(susde));
-        proxy.initialize(address(adapter), address(this), abi.encodeCall(SUSDeAssetAdapter.initialize, (address(this))));
+        proxy.initialize(address(adapter), address(this), abi.encodeCall(SUSDeAssetAdapter.initialize, ()));
         adapter = SUSDeAssetAdapter(address(proxy));
         newArm.addBaseAsset(address(susde), address(adapter), 0.998e36, 1e36, 0, 0, 0.999e36, false);
         susde.mint(address(newArm), 80e18);

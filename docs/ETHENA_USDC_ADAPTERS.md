@@ -70,7 +70,8 @@ the sUSDe queue.
 ## Deployment and activation
 
 Script 045 deploys adapter proxies owned by the USDC ARM owner, with Talos as
-operator. It checks that both Ethena markets are unregistered before proceeding.
+operator of the USDe adapter. The sUSDe adapter has no owner- or operator-gated
+function. It checks that both Ethena markets are unregistered before proceeding.
 The fork path rehearses the Safe registering USDe first and then sUSDe, both
 with an initial cross price of 0.999 and zero swap limits. The existing legacy Ethena
 ARM and its adapter have a separate migration and keep their existing queues.

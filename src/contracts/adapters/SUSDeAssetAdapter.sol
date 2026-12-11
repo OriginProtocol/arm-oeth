@@ -7,10 +7,9 @@ import {IERC20, IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extens
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IARMBaseAssets, IAssetAdapter, IStakedUSDe} from "../Interfaces.sol";
 import {EthenaUnstaker} from "../EthenaUnstaker.sol";
-import {OwnableOperable} from "../OwnableOperable.sol";
 
 /// @notice Queues sUSDe withdrawals and returns the underlying USDe to the USDC ARM.
-contract SUSDeAssetAdapter is Initializable, IAssetAdapter, OwnableOperable {
+contract SUSDeAssetAdapter is Initializable, IAssetAdapter {
     using SafeERC20 for IERC20;
 
     uint256 private constant USDE_SCALE = 1e12;
@@ -62,14 +61,11 @@ contract SUSDeAssetAdapter is Initializable, IAssetAdapter, OwnableOperable {
         susde = IStakedUSDe(_susde);
         require(susde.asset() == _usde, "Adapter: invalid sUSDe");
 
-        _setOwner(address(0));
         _disableInitializers();
     }
 
     /// @notice Initializes the adapter proxy and deploys a template for independent cooldowns.
-    /// @param _operator Initial operator.
-    function initialize(address _operator) external initializer {
-        _initOwnableOperable(_operator);
+    function initialize() external initializer {
         unstakerImplementation = address(new EthenaUnstaker(address(this), susde));
     }
 
