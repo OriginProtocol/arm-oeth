@@ -2,8 +2,7 @@ name: ARM Nightly
 
 # Slow checks, once a day on main and on demand. Everything here compiles with solc, the deployment compiler:
 #   - unit, fork and smoke tests again, as a safety net for tests that pass wrongly under Solar (it may serve
-#     block.timestamp/number from an earlier read after vm.warp/vm.roll). Fork and smoke use the latest block
-#     (the fork-test action with `pin: 'false'`: no pinned block, no RPC cache).
+#     block.timestamp/number from an earlier read after vm.warp/vm.roll). Fork and smoke use the latest block.
 #   - the full invariant campaigns (`ci` profile) and Medusa.
 # The fast checks of pull requests are in main.yml.
 on:
@@ -47,10 +46,7 @@ jobs:
         uses: ./.github/actions/setup
 
       - name: Run fork tests
-        uses: ./.github/actions/fork-test
-        with:
-          pin: 'false'
-          run: forge test --use "$SOLC" --summary --fail-fast --show-progress --mp 'test/fork/**'
+        run: forge test --use "$SOLC" --summary --fail-fast --show-progress --mp 'test/fork/**'
 
   smoke-tests:
     name: Smoke Tests (solc)
@@ -67,11 +63,8 @@ jobs:
         uses: ./.github/actions/setup
 
       - name: Run smoke tests
-        uses: ./.github/actions/fork-test
-        with:
-          pin: 'false'
-          # Full build first: the smoke tests deploy the script artifacts from out/.
-          run: forge build --use "$SOLC" && forge test --use "$SOLC" --summary --fail-fast --show-progress --mp 'test/smoke/**'
+        # Full build first: the smoke tests deploy the script artifacts from out/.
+        run: forge build --use "$SOLC" && forge test --use "$SOLC" --summary --fail-fast --show-progress --mp 'test/smoke/**'
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              INVARIANT TESTS                                 ║

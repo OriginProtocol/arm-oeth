@@ -1,9 +1,9 @@
 name: 'Fork Test'
 description: >-
-  Runs fork test commands one after the other on a mainnet fork. With `pin: 'true'` the fork is pinned to one finalized
-  block per day (FORK_BLOCK_NUMBER_MAINNET) and the RPC responses fetched at that block are cached, so the tests only
-  hit the RPC for what is not cached yet; a command that fails on the pinned block runs again on the latest block.
-  With `pin: 'false'` every command runs once on the latest block, without the cache.
+  Runs fork test commands one after the other on a mainnet fork pinned to one finalized block per day
+  (FORK_BLOCK_NUMBER_MAINNET), with the RPC responses fetched at that block cached: the tests only hit the RPC for
+  what is not cached yet. A command that fails on the pinned block runs again on the latest block. If the finalized
+  block cannot be read, every command runs once on the latest block, without the cache.
   Needs MAINNET_URL in the environment.
 
 inputs:
@@ -13,17 +13,12 @@ inputs:
       (`FOUNDRY_ISOLATE=false forge test ...`) applies to that line only. Every line runs, even after a failure; the
       step fails if any line failed.
     required: true
-  pin:
-    description: "'false' to run on the latest block, without the RPC cache (nightly)"
-    required: false
-    default: 'true'
 
 runs:
   using: 'composite'
   steps:
     - name: Pin the fork block
       id: pin
-      if: inputs.pin == 'true'
       shell: bash
       run: |
         # Newest finalized block, rounded down to a multiple of 7200 (about one day). Every run forks the same

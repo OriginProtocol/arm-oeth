@@ -643,8 +643,6 @@ Copy `.env.example` to `.env` and fill in the required values.
 3. Run each command. If one fails, run it again on the latest block, so that a deployment newer than the pinned
    block cannot fail a pull request
 
-With `pin: 'false'` (nightly) every command runs once on the latest block, without the RPC cache.
-
 ### CI Jobs (`.github/workflows/main.yml`)
 
 Runs on pull requests and on pushes to `main`, compiled with Solar. Changes limited to docs or JS do not start it.
