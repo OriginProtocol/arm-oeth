@@ -166,13 +166,19 @@ runs:
       env:
         BUILD: ${{ inputs.build }}
         KEY: ${{ steps.versions.outputs.build-key }}
+        PREFIX: ${{ steps.versions.outputs.build-prefix }}
+        MATCHED: ${{ steps.cache.outputs.cache-matched-key }}
         HIT: ${{ steps.cache.outputs.cache-hit }}
         SVM: ${{ inputs.solc != 'false' && '~/.svm' || '' }}
       run: |
-        # For ./.github/actions/save-build: what to save, under which key, and whether it is already saved.
+        # For ./.github/actions/save-build: what to save, under which key, and whether a build entry of this job was
+        # restored (exact or older sources). Only the plain tools entry, or nothing, means no build entry.
         if [ -n "$BUILD" ]; then
+          restored=false
+          case "$MATCHED" in "$PREFIX"*) restored=true ;; esac
           {
             echo "BUILD_CACHE_KEY=$KEY"
+            echo "BUILD_CACHE_RESTORED=$restored"
             echo "BUILD_CACHE_HIT=$HIT"
             printf 'BUILD_CACHE_PATHS<<EOF\n~/.foundry/bin\n~/.foundry/versions\n~/.foundry/solar\n%s\ndependencies\nout*\ncache*\nEOF\n' "$SVM"
           } >> "$GITHUB_ENV"
