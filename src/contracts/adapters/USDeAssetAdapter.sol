@@ -30,11 +30,9 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     /// @notice Ethena mint and redeem contract that validates and settles orders.
     IEthenaMinting public immutable minting;
 
+    /// @dev Shares equal usdeAmount and the gross pending value is usdeAmount / 1e12.
     struct Request {
-        uint256 shares;
-        uint256 assetsExpected;
         uint256 usdeAmount;
-        address _deprecatedUnstaker;
         bytes32 orderHash;
         uint128 nonce;
         uint128 usdcAmount;
@@ -117,7 +115,7 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     /// @param order Exact Ethena order for the request. Amounts use 18 decimals for USDe and 6 for USDC.
     function authorizeOrder(uint256 requestId, IEthenaMinting.Order calldata order) external onlyOperatorOrOwner {
         Request storage request = requests[requestId];
-        require(request.shares > 0, "Adapter: request not ready");
+        require(request.usdeAmount > 0, "Adapter: request not ready");
         require(request.orderHash == bytes32(0), "Adapter: order exists");
         require(
             order.order_type == IEthenaMinting.OrderType.REDEEM && order.benefactor == address(this)
@@ -219,11 +217,12 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         uint256 cursor = nextPendingIndex;
         while (cursor < totalRequests && sharesClaimed < shares) {
             Request storage request = requests[cursor];
-            require(sharesClaimed + request.shares <= shares, "Adapter: invalid redeem amount");
+            uint256 usdeAmount = request.usdeAmount;
+            require(sharesClaimed + usdeAmount <= shares, "Adapter: invalid redeem amount");
             require(orderExecuted(cursor), "Adapter: order not executed");
 
-            sharesClaimed += request.shares;
-            assetsExpected += request.assetsExpected;
+            sharesClaimed += usdeAmount;
+            assetsExpected += usdeAmount / USDE_SCALE;
             assetsReceived += request.usdcAmount;
             delete approvedOrders[request.orderHash];
             delete orderRequestIdsPlusOne[request.orderHash];
@@ -240,7 +239,7 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     /// @return The minimum net USDC payout in six-decimal units.
     function minimumRedeemUSDC(uint256 requestId) external view returns (uint256) {
         Request storage request = requests[requestId];
-        require(request.shares > 0, "Adapter: no request");
+        require(request.usdeAmount > 0, "Adapter: no request");
 
         return _minimumRedeemUSDC(request.usdeAmount);
     }
@@ -279,7 +278,7 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
 
         assetsExpected = usdeAmount / USDE_SCALE;
         uint256 requestId = totalRequests++;
-        requests[requestId] = Request(usdeAmount, assetsExpected, usdeAmount, address(0), bytes32(0), 0, 0);
+        requests[requestId] = Request(usdeAmount, bytes32(0), 0, 0);
 
         emit RedeemRequested(requestId, usdeAmount, assetsExpected);
 
@@ -361,14 +360,13 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
 
         if (request.orderHash != bytes32(0)) _revokeOrder(id, request);
 
-        sharesClaimed = request.shares;
-        assetsExpected = request.assetsExpected;
-        uint256 amountReturned = request.usdeAmount;
+        sharesClaimed = request.usdeAmount;
+        assetsExpected = sharesClaimed / USDE_SCALE;
         delete requests[id];
         nextPendingIndex = id + 1;
-        usde.safeTransfer(arm, amountReturned);
+        usde.safeTransfer(arm, sharesClaimed);
 
-        emit RedeemUnwound(id, amountReturned, assetsExpected);
+        emit RedeemUnwound(id, sharesClaimed, assetsExpected);
 
         return (sharesClaimed, assetsExpected, 0);
     }

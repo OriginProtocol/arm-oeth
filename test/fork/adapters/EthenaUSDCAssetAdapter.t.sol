@@ -530,7 +530,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         internal
         returns (IEthenaMinting.Order memory order)
     {
-        (,, uint256 amount,,,,) = flow.adapter.requests(id);
+        (uint256 amount,,,) = flow.adapter.requests(id);
         order = IEthenaMinting.Order(
             string.concat("RFQ-fork-", vm.toString(nonce)),
             IEthenaMinting.OrderType.REDEEM,
@@ -551,7 +551,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     }
 
     function _requestedShares(ARMFlow memory flow, uint256 id) internal view returns (uint256 shares) {
-        (shares,,,,,,) = flow.adapter.requests(id);
+        (shares,,,) = flow.adapter.requests(id);
     }
 
     function _pending(ARMFlow memory flow) internal view returns (uint256 pending) {
@@ -570,19 +570,8 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     }
 
     function _assertRequestCleared(USDeAssetAdapter adapter, uint256 id) internal view {
-        (
-            uint256 shares,
-            uint256 expected,
-            uint256 amount,
-            address unstaker,
-            bytes32 hash,
-            uint128 nonce,
-            uint128 quote
-        ) = adapter.requests(id);
-        assertEq(shares, 0);
-        assertEq(expected, 0);
+        (uint256 amount, bytes32 hash, uint128 nonce, uint128 quote) = adapter.requests(id);
         assertEq(amount, 0);
-        assertEq(unstaker, address(0));
         assertEq(hash, bytes32(0));
         assertEq(nonce, 0);
         assertEq(quote, 0);

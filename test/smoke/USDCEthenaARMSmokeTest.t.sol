@@ -223,8 +223,8 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         vm.prank(arm.owner());
         (uint256 requested, uint256 assetsExpected) = arm.requestBaseAssetRedeem(address(base), 1_000e18);
         {
-            (uint256 queuedShares,, uint256 queuedAmount,,,,) = adapter.requests(id);
-            assertEq(queuedShares, requested, "queued shares");
+            (uint256 queuedAmount,,,) = adapter.requests(id);
+            assertEq(queuedAmount, requested, "queued shares");
             amount = queuedAmount;
         }
         expected = amount / 1e12;
@@ -248,7 +248,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         uint256 beforeEthenaAssets = _ethenaAssetValue();
         uint256 beforePending = _pending(base);
         uint256 beforeUSDC = usdc.balanceOf(address(arm));
-        (uint256 queuedShares,,,,,,) = adapter.requests(id);
+        (uint256 queuedShares,,,) = adapter.requests(id);
         vm.prank(arm.owner());
         (uint256 claimed, uint256 originalExpected, uint256 received) =
             arm.claimBaseAssetRedeem(address(base), queuedShares);
@@ -261,7 +261,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         );
         assertEq(_pending(base), beforePending - expected, "request removed from pending assets");
         assertEq(adapter.nextPendingIndex(), id + 1, "FIFO advanced");
-        (uint256 remaining,,,,,,) = adapter.requests(id);
+        (uint256 remaining,,,) = adapter.requests(id);
         assertEq(remaining, 0, "request cleared");
         assertFalse(adapter.approvedOrders(minting.hashOrder(order)), "authorization cleared");
     }

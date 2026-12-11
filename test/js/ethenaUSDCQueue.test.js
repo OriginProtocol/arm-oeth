@@ -142,7 +142,10 @@ const fixture = ({
             ? await adapter.isClaimable(BigInt(next), { blockTag: 100 })
             : executed.has(next))
         ) {
-          remaining -= requests[next].shares;
+          remaining -=
+            ctx.baseSymbol === "SUSDE"
+              ? requests[next].shares
+              : requests[next].usdeAmount;
           next++;
         }
         assert.equal(
@@ -583,7 +586,7 @@ test("settlement clears a previously executed head below the claim threshold bef
   calls.length = 0;
   await settlePendingRequests(ctx, { maxRequests: 1 });
 
-  assert.equal(calls[0].claim, requests[0].shares);
+  assert.equal(calls[0].claim, requests[0].usdeAmount);
   const quoteIndex = calls.findIndex((call) => call.quote);
   assert(quoteIndex > calls.indexOf("confirmed:claimBaseAssetRedeem"));
   assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
@@ -606,7 +609,7 @@ test("settlement claims an order that executes during submission even on the las
   const submission = calls.findIndex((call) => call.submitted);
   const claim = calls.findIndex((call) => call.claim);
   assert(submission >= 0 && claim > submission);
-  assert.equal(calls[claim].claim, requests[0].shares);
+  assert.equal(calls[claim].claim, requests[0].usdeAmount);
   assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
   assert.equal(requests[1].orderHash, ZeroHash);
 });
@@ -965,8 +968,8 @@ test("replacement after the last read makes stale cancellation revert without su
 test("FIFO claiming stops at the first unsettled request and sums whole shares at a pinned block", async () => {
   const { ctx, calls, requests, executed } = fixture();
   requests.push(
-    request({ shares: 90n * 10n ** 18n }),
-    request({ shares: 110n * 10n ** 18n }),
+    request({ usdeAmount: 90n * 10n ** 18n }),
+    request({ usdeAmount: 110n * 10n ** 18n }),
   );
   requests[0].usdcAmount = 99_900_000n;
   executed.add(0);
@@ -977,7 +980,7 @@ test("FIFO claiming stops at the first unsettled request and sums whole shares a
     return read(id);
   };
   await claimReadyRequests(ctx, { minAmount: 99.9 });
-  assert.equal(calls.find((call) => call.claim).claim, 80n * 10n ** 18n);
+  assert.equal(calls.find((call) => call.claim).claim, 100n * 10n ** 18n);
 });
 
 test("FIFO head cannot be skipped even if later orders settled", async () => {
@@ -999,7 +1002,7 @@ test("claim threshold uses quoted USDC proceeds and bounded batches preserve who
   await claimReadyRequests(ctx, { minAmount: 100, maxRequests: 1 });
   assert.deepEqual(calls, []);
   await claimReadyRequests(ctx, { minAmount: 100, maxRequests: 2 });
-  assert.equal(calls.find((call) => call.claim).claim, 160n * 10n ** 18n);
+  assert.equal(calls.find((call) => call.claim).claim, 200n * 10n ** 18n);
 });
 
 test("nonce-reader errors stop claims instead of treating orders as executed", async () => {

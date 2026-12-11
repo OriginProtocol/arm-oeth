@@ -142,12 +142,12 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(address(usde));
         assertEq(pending, tailExpected);
         assertEq(usdeAdapter.nextPendingIndex(), 1);
-        (uint256 headShares,,,,,,) = usdeAdapter.requests(0);
+        (uint256 headShares,,,) = usdeAdapter.requests(0);
         assertEq(headShares, 0);
         assertFalse(usdeAdapter.approvedOrders(headHash));
         assertTrue(usdeAdapter.reservedNonces(1));
 
-        (,,,, bytes32 tailHash,,) = usdeAdapter.requests(1);
+        (, bytes32 tailHash,,) = usdeAdapter.requests(1);
         uint256 tailCommand = usdeAdapter.encodeUnwindClaim(1, tailHash);
         vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
         arm.claimBaseAssetRedeem(address(usde), tailCommand);
