@@ -247,6 +247,78 @@
     {
       "implementation": "0x4E715556Cd84926FD5EAc206a016711E38273aD4",
       "name": "MORPHO_MARKET_WETH_ARM_IMPL"
+    },
+    {
+      "implementation": "0x66e5BaF985BC90CebAf81b450F2F0D7bB95Fc6De",
+      "name": "USDC_ARM_MORPHO_BLUE_OETH_IMPL"
+    },
+    {
+      "implementation": "0x43f480dd0d6C1e330332CC818221D2a0a900613b",
+      "name": "USDC_ARM_MORPHO_BLUE_OETH"
+    },
+    {
+      "implementation": "0x916E0b7B8aD831F78f072B51c0F253c01ca24118",
+      "name": "USDC_ARM_MORPHO_BLUE_WBTC_IMPL"
+    },
+    {
+      "implementation": "0x152b5E12622315361bBdDC74a7A87c1AAFEc2de4",
+      "name": "USDC_ARM_MORPHO_BLUE_WBTC"
+    },
+    {
+      "implementation": "0xfd3d39A2196A076DB0F7A8E46a9A609014d4dc75",
+      "name": "USDC_ARM_MORPHO_BLUE_CBBTC_64D65C9A_IMPL"
+    },
+    {
+      "implementation": "0xeB65118101a4BdD7CFb127845daa88A13FBdD0b4",
+      "name": "USDC_ARM_MORPHO_BLUE_CBBTC_64D65C9A"
+    },
+    {
+      "implementation": "0xb1d74de6cc82f92c7868a0bDBf1129b22Aa69984",
+      "name": "USDC_ARM_MORPHO_BLUE_MF_ONE_IMPL"
+    },
+    {
+      "implementation": "0x40496c4f39158DA4eb32B20D86029D5CCFFb5d0D",
+      "name": "USDC_ARM_MORPHO_BLUE_MF_ONE"
+    },
+    {
+      "implementation": "0xc5Bb0348B8C4eF83eE484c573072374b3579D09A",
+      "name": "USDC_ARM_MORPHO_BLUE_WSTETH_IMPL"
+    },
+    {
+      "implementation": "0x0107e1FC6F78CaA0977B906f17eD0d0D0F0298cC",
+      "name": "USDC_ARM_MORPHO_BLUE_WSTETH"
+    },
+    {
+      "implementation": "0x5fd13D3927D73D76d772C1596760b4E3D77e7ca7",
+      "name": "USDC_ARM_MORPHO_BLUE_WETH_IMPL"
+    },
+    {
+      "implementation": "0xabBE4d82BAE4D176B8B9469774f04b304a11271e",
+      "name": "USDC_ARM_MORPHO_BLUE_WETH"
+    },
+    {
+      "implementation": "0x1074993a4eb66A1E710407f818C0175d1dDBDE00",
+      "name": "USDC_ARM_MORPHO_BLUE_WFALCONX_IMPL"
+    },
+    {
+      "implementation": "0xe5ca13C8F5D499Dc6D929694db001929383A4faE",
+      "name": "USDC_ARM_MORPHO_BLUE_WFALCONX"
+    },
+    {
+      "implementation": "0xC30A580314C4d534A59a5F9484317d355934eCB9",
+      "name": "USDC_ARM_MORPHO_BLUE_PST_IMPL"
+    },
+    {
+      "implementation": "0xe78f21472Ed7e0625EE15c88E1bD762dA9B537Ea",
+      "name": "USDC_ARM_MORPHO_BLUE_PST"
+    },
+    {
+      "implementation": "0x0f18708cf1f6BAEE52B506D139e939d384416f0B",
+      "name": "USDC_ARM_MORPHO_BLUE_PRIME_IMPL"
+    },
+    {
+      "implementation": "0xBf97373140A9A363F02384354536704B8861e838",
+      "name": "USDC_ARM_MORPHO_BLUE_PRIME"
     }
   ],
   "executions": [
@@ -488,6 +560,12 @@
       "name": "044_UpgradeARMsPauseRolesScript",
       "proposalId": 16830665457467230835228536371897314097359476237432752504479434747631048340279,
       "tsDeployment": 1796656583,
+      "tsGovernance": 0
+    },
+    {
+      "name": "046_DeployUSDCMorphoBlueMarketsScript",
+      "proposalId": 1,
+      "tsDeployment": 1796978819,
       "tsGovernance": 0
     }
   ]
