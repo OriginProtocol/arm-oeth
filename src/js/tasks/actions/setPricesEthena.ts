@@ -13,6 +13,7 @@ const DEFAULT_LADDER = "50:2.5,70:3.5,85:5";
 
 action({
   name: "setPricesEthena",
+  talosOnly: true,
   description: "Set prices for Ethena ARM",
   chains: [1],
   // Price points are operator-overridable from the scheduled command in

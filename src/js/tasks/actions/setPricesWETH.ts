@@ -32,6 +32,7 @@ const etherFiDefaults = {
 
 action({
   name: "setPricesWETH",
+  talosOnly: true,
   description: "Set prices for WETH ARM",
   chains: [1],
   params: (t) =>
