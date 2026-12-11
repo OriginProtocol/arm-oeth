@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {AbstractSmokeTest} from "./AbstractSmokeTest.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
 import {Proxy} from "contracts/Proxy.sol";
@@ -263,7 +264,10 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         assertEq(adapter.nextPendingIndex(), id + 1, "FIFO advanced");
         (uint256 remaining,,,) = adapter.requests(id);
         assertEq(remaining, 0, "request cleared");
-        assertFalse(adapter.approvedOrders(minting.hashOrder(order)), "authorization cleared");
+        assertFalse(
+            adapter.isValidSignature(minting.hashOrder(order), "") == IERC1271.isValidSignature.selector,
+            "authorization cleared"
+        );
     }
 
     function _toUSDC(IERC20 base, uint256 shares) internal view returns (uint256) {
