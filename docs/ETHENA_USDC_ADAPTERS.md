@@ -48,9 +48,8 @@ authorizing a fresh order and nonce. A verified execution prevents cancellation.
 USDC donations do not make an unexecuted request claimable.
 
 For an unexecuted FIFO head, the owner or operator can manually run
-`unwindUSDCEthenaWithdraw --network mainnet --base USDE --request-id <id> --order-hash <hash>`.
-Use the current head ID and authorization hash, or the zero hash for a request
-without an authorization. Unwind revokes any live authorization, returns USDe to
+`unwindUSDCEthenaWithdraw --network mainnet --base USDE --request-id <id>`.
+Use the current head ID. Unwind revokes any live authorization, returns USDe to
 the ARM and removes the pending value in the same transaction.
 
 ## Cross-price review

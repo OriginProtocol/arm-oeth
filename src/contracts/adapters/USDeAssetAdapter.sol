@@ -15,6 +15,7 @@ import {OwnableOperable} from "../OwnableOperable.sol";
 contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOperable {
     using SafeERC20 for IERC20;
 
+    /// @dev Top bit of the shares argument. `UNWIND_CLAIM_FLAG | requestId` unwinds that FIFO head.
     uint256 private constant UNWIND_CLAIM_FLAG = 1 << 255;
 
     uint256 private constant USDE_SCALE = 1e12;
@@ -258,7 +259,7 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     }
 
     /// @notice Claim settled USDC or unwind an unexecuted USDe request.
-    /// @param shares Total USDe amount in 18-decimal units, or an encoded unwind command.
+    /// @param shares Total USDe amount in 18-decimal units, or `(1 << 255) | requestId` to unwind the FIFO head.
     /// @return sharesClaimed USDe amount cleared in 18-decimal units. 1e18 = 1 USDe.
     /// @return assetsExpected Gross pending amount cleared in 6-decimal USDC units.
     /// @return assetsReceived USDC sent to the ARM in 6-decimal units. An unwind returns zero USDC.
@@ -290,20 +291,8 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         usdc.safeTransfer(arm, assetsReceived);
     }
 
-    /// @notice Encode an unwind command for the shares argument of ARM.claimBaseAssetRedeem.
-    /// @param expectedRequestId FIFO head observed by the operator.
-    /// @param expectedOrderHash Current authorization hash, or zero if no order is authorized.
-    /// @return command Value to pass as shares to the ARM claim.
-    function encodeUnwindClaim(uint256 expectedRequestId, bytes32 expectedOrderHash)
-        public
-        view
-        returns (uint256 command)
-    {
-        return UNWIND_CLAIM_FLAG | uint256(keccak256(abi.encode(address(this), expectedRequestId, expectedOrderHash)));
-    }
-
     /// @dev Unwind the current FIFO head, return its USDe to the ARM, and advance the queue.
-    /// @param command Value from encodeUnwindClaim binding the expected FIFO head and order hash.
+    /// @param command `UNWIND_CLAIM_FLAG | requestId`, binding the FIFO head observed by the operator.
     /// @return sharesClaimed Base amount removed from the queue in 18-decimal units.
     /// @return assetsExpected Gross pending amount cleared by the ARM in 6-decimal USDC units.
     /// @return assetsReceived USDC received, always zero because the unwind returns USDe.
@@ -314,12 +303,10 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         uint256 id = nextPendingIndex;
         require(id < totalRequests, "Adapter: no FIFO head");
 
+        require(command == (UNWIND_CLAIM_FLAG | id), "Adapter: head changed");
+
         Request storage request = requests[id];
-        require(command == encodeUnwindClaim(id, request.orderHash), "Adapter: head or order changed");
-
-        (,,,,,,,, address registeredAdapter) = IARMBaseAssets(arm).baseAssetConfigs(address(usde));
-        require(registeredAdapter == address(this), "Adapter: USDe not registered");
-
+        // An executed order makes the revocation revert, so only unexecuted requests unwind.
         if (request.orderHash != bytes32(0)) _revokeOrder(id, request);
 
         sharesClaimed = request.usdeAmount;

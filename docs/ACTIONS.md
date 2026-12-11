@@ -157,8 +157,7 @@ unquotable or unexecuted USDe head holds later USDe requests. The separate claim
 action is available for catch-up. Its USDC minimum applies to USDC proceeds.
 
 For a stuck USDe FIFO head, run `unwindUSDCEthenaWithdraw` manually with
-`--base USDE`, `--request-id`, and `--order-hash`. Use the current head ID and
-authorization hash, or the zero hash for an unauthorized request. See the
+`--base USDE` and `--request-id`. Use the current head ID. See the
 [Ethena adapter guide](ETHENA_USDC_ADAPTERS.md) for rollout and queue details.
 
 The settlement action accepts the following flags.
