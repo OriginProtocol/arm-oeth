@@ -113,13 +113,12 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         require(
             order.order_type == IEthenaMinting.OrderType.REDEEM && order.benefactor == address(this)
                 && order.beneficiary == address(this) && order.collateral_asset == address(usdc)
-                && order.usde_amount == request.usdeAmount && order.expiry >= block.timestamp,
+                && order.usde_amount == request.usdeAmount,
             "Adapter: invalid order"
         );
-        require(
-            order.nonce > 0 && order.nonce <= type(uint64).max && !reservedNonces[order.nonce], "Adapter: invalid nonce"
-        );
+        require(order.nonce <= type(uint64).max && !reservedNonces[order.nonce], "Adapter: invalid nonce");
 
+        // Ethena rejects a zero or consumed nonce here, and an expired order at redemption.
         minting.verifyNonce(address(this), order.nonce);
         require(order.collateral_amount >= _minimumRedeemUSDC(request.usdeAmount), "Adapter: below cross price");
 

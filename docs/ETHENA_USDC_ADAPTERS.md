@@ -31,7 +31,7 @@ request action. LP withdrawals still depend on the ARM's available USDC liquidit
    1,000.123459 USDe queues as 1,000.12345 USDe. The rest stays in the ARM.
 2. Obtain an Ethena USDe → USDC RFQ for the request's entire amount. Use the USDe
    adapter proxy as both benefactor and beneficiary. Call `authorizeOrder` with the
-   exact RFQ. The adapter validates the parties, token, amount, expiry and nonce.
+   exact RFQ. The adapter validates the parties, token, amount and nonce.
    Each nonce must be nonzero, fit in 64 bits and remain unique within the adapter.
 3. Submit that order with EIP-1271 and an empty signature only after authorization
    confirms. Ethena's relayer burns USDe and pays the USDC atomically. The

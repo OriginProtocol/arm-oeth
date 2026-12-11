@@ -352,10 +352,6 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         order.order_type = IEthenaMinting.OrderType.MINT;
         vm.expectRevert("Adapter: invalid order");
         usdeAdapter.authorizeOrder(0, order);
-        order.order_type = IEthenaMinting.OrderType.REDEEM;
-        order.expiry = uint120(block.timestamp - 1);
-        vm.expectRevert("Adapter: invalid order");
-        usdeAdapter.authorizeOrder(0, order);
     }
 
     function test_Nonces_RejectZeroAliasAndReuse() public {
@@ -363,7 +359,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         arm.requestBaseAssetRedeem(address(usde), 100e18);
         arm.requestBaseAssetRedeem(address(usde), 100e18);
         IEthenaMinting.Order memory order = _order(usdeAdapter, 100e18, 100e6, 0);
-        vm.expectRevert("Adapter: invalid nonce");
+        vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
         usdeAdapter.authorizeOrder(0, order);
         order.nonce = uint128(type(uint64).max) + 2;
         vm.expectRevert("Adapter: invalid nonce");
