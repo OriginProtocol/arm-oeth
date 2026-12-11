@@ -11,7 +11,7 @@ const ADAPTER_ABI = [
   "function minting() view returns (address)",
   "function totalRequests() view returns (uint256)",
   "function nextPendingIndex() view returns (uint256)",
-  "function requests(uint256) view returns (uint256 shares,uint256 assetsExpected,uint256 usdeAmount,address _deprecatedUnstaker,bytes32 orderHash,uint128 nonce,uint128 usdcAmount)",
+  "function requests(uint256) view returns (uint256 usdeAmount,bytes32 orderHash,uint128 nonce,uint128 usdcAmount)",
   "function reservedNonces(uint128) view returns (bool)",
   "function convertToAssets(uint256 shares) view returns (uint256)",
   "function MAX_USDE_PER_REQUEST() view returns (uint256)",

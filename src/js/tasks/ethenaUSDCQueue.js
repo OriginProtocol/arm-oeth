@@ -173,7 +173,7 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
   if (await ctx.adapter.orderExecuted(id)) return;
   const current = await ctx.adapter.requests(id);
   if (
-    current.shares === 0n ||
+    current.usdeAmount === 0n ||
     current.orderHash !== (await ctx.minting.hashOrder(order))
   )
     return;
@@ -196,7 +196,7 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
 
 const settleRequest = async (ctx, id) => {
   const request = await ctx.adapter.requests(id);
-  if (request.shares === 0n || (await ctx.adapter.orderExecuted(id)))
+  if (request.usdeAmount === 0n || (await ctx.adapter.orderExecuted(id)))
     return false;
   await settleUnexecutedRequest(ctx, id, request);
   return true;
@@ -270,9 +270,11 @@ const claimReadyRequests = async (
       : await ctx.adapter.orderExecuted(id, blockTag);
     if (!ready) break;
     const request = await ctx.adapter.requests(id, blockTag);
-    if (request.shares === 0n)
+    // A USDe request's shares are its USDe amount. sUSDe requests store the burned shares.
+    const requestShares = isSUSDe ? request.shares : request.usdeAmount;
+    if (requestShares === 0n)
       throw new Error(`Missing Ethena FIFO request ${id}`);
-    shares += request.shares;
+    shares += requestShares;
     if (!isSUSDe) received += request.usdcAmount;
     claimed++;
   }
