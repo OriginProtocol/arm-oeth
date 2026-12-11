@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.36;
 
+import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {Test} from "forge-std/Test.sol";
 import {AbstractARM} from "contracts/AbstractARM.sol";
 import {MultiAssetARM} from "contracts/MultiAssetARM.sol";
@@ -332,7 +333,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         _assertRequestCleared(flow.adapter, 0);
         assertEq(IERC20(Mainnet.USDE).balanceOf(address(flow.adapter)), 0);
         assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), 0);
-        assertFalse(flow.adapter.approvedOrders(minting.hashOrder(order)));
+        assertFalse(flow.adapter.isValidSignature(minting.hashOrder(order), "") == IERC1271.isValidSignature.selector);
     }
 
     function test_USDe_OutOfOrderSettlement_FIFOAndBatchClaims() public {
@@ -367,7 +368,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         flow.arm.claimBaseAssetRedeem(flow.base, firstShares + 1);
         assertEq(flow.adapter.nextPendingIndex(), 0);
         assertEq(_pending(flow), pending);
-        assertTrue(flow.adapter.approvedOrders(minting.hashOrder(first)));
+        assertTrue(flow.adapter.isValidSignature(minting.hashOrder(first), "") == IERC1271.isValidSignature.selector);
         assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), heldUSDC + first.collateral_amount);
 
         _claimAndCheck(flow, firstShares, first.usde_amount / 1e12, first.collateral_amount);
@@ -375,8 +376,8 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(_pending(flow), pending - first.usde_amount / 1e12);
         assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), heldUSDC);
         _assertRequestCleared(flow.adapter, 0);
-        assertTrue(flow.adapter.approvedOrders(minting.hashOrder(second)));
-        assertTrue(flow.adapter.approvedOrders(minting.hashOrder(third)));
+        assertTrue(flow.adapter.isValidSignature(minting.hashOrder(second), "") == IERC1271.isValidSignature.selector);
+        assertTrue(flow.adapter.isValidSignature(minting.hashOrder(third), "") == IERC1271.isValidSignature.selector);
 
         uint256 remainingShares = _requestedShares(flow, 1) + _requestedShares(flow, 2);
         _claimAndCheck(flow, remainingShares, uint256(second.usde_amount) / 1e12 + third.usde_amount / 1e12, heldUSDC);
@@ -385,8 +386,8 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), 0);
         _assertRequestCleared(flow.adapter, 1);
         _assertRequestCleared(flow.adapter, 2);
-        assertFalse(flow.adapter.approvedOrders(minting.hashOrder(second)));
-        assertFalse(flow.adapter.approvedOrders(minting.hashOrder(third)));
+        assertFalse(flow.adapter.isValidSignature(minting.hashOrder(second), "") == IERC1271.isValidSignature.selector);
+        assertFalse(flow.adapter.isValidSignature(minting.hashOrder(third), "") == IERC1271.isValidSignature.selector);
         assertEq(flow.arm.totalAssets(), beforeAssets + first.collateral_amount + heldUSDC - pending * 999 / 1_000);
     }
 
@@ -414,7 +415,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         _execute(expired);
         minting.verifyNonce(address(flow.adapter), expired.nonce);
         assertFalse(flow.adapter.orderExecuted(0));
-        assertTrue(flow.adapter.approvedOrders(minting.hashOrder(expired)));
+        assertTrue(flow.adapter.isValidSignature(minting.hashOrder(expired), "") == IERC1271.isValidSignature.selector);
         assertEq(IERC20(Mainnet.USDE).balanceOf(address(flow.adapter)), expired.usde_amount);
         assertEq(IERC20(Mainnet.USDC).balanceOf(address(flow.adapter)), 0);
         assertEq(_pending(flow), expired.usde_amount / 1e12);
@@ -431,7 +432,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         vm.prank(flow.adapter.operator());
         vm.expectRevert("Adapter: order changed");
         flow.adapter.cancelOrder(0, expiredHash);
-        assertTrue(flow.adapter.approvedOrders(replacementHash));
+        assertTrue(flow.adapter.isValidSignature(replacementHash, "") == IERC1271.isValidSignature.selector);
         assertEq(_pending(flow), pending);
         _execute(replacement);
         assertTrue(flow.adapter.orderExecuted(0));

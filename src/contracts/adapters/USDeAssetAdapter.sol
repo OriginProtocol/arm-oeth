@@ -44,13 +44,11 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     uint256 public totalRequests;
     /// @notice ID of the current FIFO head, or totalRequests when the queue is empty.
     uint256 public nextPendingIndex;
-    /// @notice Whether an order hash has a stored authorization.
-    /// @dev Execution also requires the quoted payout to meet the ARM's live cross-price floor.
-    mapping(bytes32 => bool) public approvedOrders;
     /// @notice Whether a nonce has been assigned to an order. It stays reserved after cancellation or claim.
     mapping(uint128 => bool) public reservedNonces;
     // Reserve the three retired fee and gas slots to preserve proxy storage.
     uint256[3] private _deprecatedRedeemCosts;
+    /// @dev Request ID plus one for each authorized order hash. Zero means no stored authorization.
     mapping(bytes32 => uint256) private orderRequestIdsPlusOne;
 
     /// @dev Reserved for future proxy storage.
@@ -135,7 +133,6 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
         request.nonce = order.nonce;
         request.usdcAmount = order.collateral_amount;
         reservedNonces[order.nonce] = true;
-        approvedOrders[orderHash] = true;
         orderRequestIdsPlusOne[orderHash] = requestId + 1;
 
         emit OrderAuthorized(requestId, orderHash, order.nonce, order.collateral_amount, order.expiry, order.order_id);
@@ -163,7 +160,6 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     function _revokeOrder(uint256 requestId, Request storage request) internal {
         bytes32 orderHash = request.orderHash;
         minting.verifyNonce(address(this), request.nonce);
-        delete approvedOrders[orderHash];
         delete orderRequestIdsPlusOne[orderHash];
 
         emit OrderCancelled(requestId, orderHash);
@@ -224,7 +220,6 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
             sharesClaimed += usdeAmount;
             assetsExpected += usdeAmount / USDE_SCALE;
             assetsReceived += request.usdcAmount;
-            delete approvedOrders[request.orderHash];
             delete orderRequestIdsPlusOne[request.orderHash];
             delete requests[cursor++];
         }

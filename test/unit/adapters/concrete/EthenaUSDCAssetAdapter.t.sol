@@ -144,7 +144,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(usdeAdapter.nextPendingIndex(), 1);
         (uint256 headShares,,,) = usdeAdapter.requests(0);
         assertEq(headShares, 0);
-        assertFalse(usdeAdapter.approvedOrders(headHash));
+        assertFalse(usdeAdapter.isValidSignature(headHash, "") == IERC1271.isValidSignature.selector);
         assertTrue(usdeAdapter.reservedNonces(1));
 
         (, bytes32 tailHash,,) = usdeAdapter.requests(1);
@@ -391,7 +391,9 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         vm.expectRevert(IEthenaMinting.InvalidNonce.selector);
         usdeAdapter.cancelOrder(0, replacementHash);
         arm.claimBaseAssetRedeem(address(usde), 100e18);
-        assertFalse(usdeAdapter.approvedOrders(minting.hashOrder(replacement)));
+        assertFalse(
+            usdeAdapter.isValidSignature(minting.hashOrder(replacement), "") == IERC1271.isValidSignature.selector
+        );
     }
 
     function test_Cancel_StaleHashPreservesReplacementAndOtherRequest() public {
@@ -419,9 +421,9 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         vm.expectRevert("Adapter: order changed");
         usdeAdapter.cancelOrder(0, oldHash);
         assertEq(_settlementState(usdeAdapter, address(usde), 0), beforeState);
-        assertFalse(usdeAdapter.approvedOrders(oldHash));
-        assertTrue(usdeAdapter.approvedOrders(replacementHash));
-        assertTrue(usdeAdapter.approvedOrders(otherHash));
+        assertFalse(usdeAdapter.isValidSignature(oldHash, "") == IERC1271.isValidSignature.selector);
+        assertTrue(usdeAdapter.isValidSignature(replacementHash, "") == IERC1271.isValidSignature.selector);
+        assertTrue(usdeAdapter.isValidSignature(otherHash, "") == IERC1271.isValidSignature.selector);
         // The replacement remains executable, and both FIFO requests can still be claimed.
         _execute(replacement);
         _execute(other);
@@ -498,7 +500,10 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         vm.expectRevert(expectedRevert);
         _execute(order);
         assertFalse(adapter.orderExecuted(id), "failed execution must not consume nonce");
-        assertTrue(adapter.approvedOrders(minting.hashOrder(order)), "authorization remains retryable");
+        assertTrue(
+            adapter.isValidSignature(minting.hashOrder(order), "") == IERC1271.isValidSignature.selector,
+            "authorization remains retryable"
+        );
         assertEq(_settlementState(adapter, base, id), pendingState, "settlement failure preserves state");
 
         vm.expectRevert("Adapter: order not executed");
@@ -520,7 +525,7 @@ contract Unit_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(usdc.balanceOf(address(arm)), beforeCash + received);
         assertEq(arm.totalAssets(), beforeAssets);
         assertEq(adapter.nextPendingIndex(), id + 1);
-        assertFalse(adapter.approvedOrders(minting.hashOrder(order)));
+        assertFalse(adapter.isValidSignature(minting.hashOrder(order), "") == IERC1271.isValidSignature.selector);
         assertEq(usde.balanceOf(address(adapter)), 0);
         assertEq(usdc.balanceOf(address(adapter)), 0);
         (,,,,, uint128 pending,,,) = arm.baseAssetConfigs(base);
