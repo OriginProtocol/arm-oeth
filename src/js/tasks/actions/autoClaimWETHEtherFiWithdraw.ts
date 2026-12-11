@@ -11,6 +11,7 @@ action({
   name: "autoClaimWETHEtherFiWithdraw",
   description: "Claim EtherFi withdrawals from WETH ARM",
   chains: [1],
+  maxGasPrice: 5,
   params: (t) =>
     t
       .addOptionalParam(

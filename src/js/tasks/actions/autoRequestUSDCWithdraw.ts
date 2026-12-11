@@ -12,6 +12,7 @@ action({
   description:
     "Request and submit Paxos redemptions of PYUSD/USDG from the USDC ARM",
   chains: [1],
+  maxGasPrice: 10,
   params: (t) =>
     t
       .addOptionalParam(

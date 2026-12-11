@@ -9,6 +9,7 @@ action({
   name: "collectWETHFees",
   description: "Collect fees from WETH ARM",
   chains: [1],
+  maxGasPrice: 5,
   run: async ({ signer, log }) => {
     const arm = new ethers.Contract(mainnet.wethARM, multiAssetARMAbi, signer);
 

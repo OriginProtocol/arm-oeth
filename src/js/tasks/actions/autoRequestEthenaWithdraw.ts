@@ -12,6 +12,7 @@ action({
   name: "autoRequestEthenaWithdraw",
   description: "Request Ethena withdrawals from Ethena ARM",
   chains: [1],
+  maxGasPrice: 5,
   params: (t) =>
     t
       .addOptionalParam(
