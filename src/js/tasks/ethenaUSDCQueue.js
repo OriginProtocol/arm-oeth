@@ -27,7 +27,7 @@ const SUSDE_ADAPTER_ABI = [
   "function susde() view returns (address)",
   "function totalRequests() view returns (uint256)",
   "function nextPendingIndex() view returns (uint256)",
-  "function requests(uint256) view returns (uint256 shares,uint256 assetsExpected,uint256 usdeAmount,address unstaker)",
+  "function requests(uint256) view returns (uint256 shares,uint256 assetsExpected,address unstaker)",
   "function isClaimable(uint256) view returns (bool)",
 ];
 
