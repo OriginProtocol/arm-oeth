@@ -1,17 +1,17 @@
 name: 'Fork Test'
 description: >-
-  Runs fork test commands one after the other on a mainnet fork pinned to one finalized block per day
-  (FORK_BLOCK_NUMBER_MAINNET), with the RPC responses fetched at that block cached: the tests only hit the RPC for
-  what is not cached yet. A command that fails on the pinned block runs again on the latest block. If the finalized
-  block cannot be read, every command runs once on the latest block, without the cache.
+  Runs a test command on a mainnet fork pinned to one finalized block per day (FORK_BLOCK_NUMBER_MAINNET),
+  with the RPC responses fetched at that block cached: the tests only hit the RPC for what is not cached yet.
+  If the command fails on the pinned block it runs again on the latest block. If the finalized block cannot be
+  read, the command runs once on the latest block, without the cache.
   Needs MAINNET_URL in the environment.
 
 inputs:
+  suite:
+    description: 'Cache namespace: one per job, since each job fetches its own set of storage slots'
+    required: true
   run:
-    description: >-
-      Test commands (bash), one per line. Each line runs on its own, so a variable set at the start of a line
-      (`FOUNDRY_ISOLATE=false forge test ...`) applies to that line only. Every line runs, even after a failure; the
-      step fails if any line failed.
+    description: 'Test command (bash)'
     required: true
 
 runs:
@@ -39,50 +39,38 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.foundry/cache/rpc
-        key: rpc-${{ steps.pin.outputs.block }}-
-        restore-keys: rpc-${{ steps.pin.outputs.block }}-
+        key: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}-
+        restore-keys: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}-
 
     - name: Run tests
       id: run
       shell: bash
       env:
         RUN: ${{ inputs.run }}
-        BLOCK: ${{ steps.pin.outputs.block }}
+        FORK_BLOCK_NUMBER_MAINNET: ${{ steps.pin.outputs.block }}
+        CACHE_KEY: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}
         RESTORED: ${{ steps.rpc.outputs.cache-matched-key || 'nothing' }}
       run: |
+        if [ -z "$FORK_BLOCK_NUMBER_MAINNET" ]; then
+          unset FORK_BLOCK_NUMBER_MAINNET
+          exec bash -eo pipefail -c "$RUN"
+        fi
         cache_size() { if [ -d "$HOME/.foundry/cache/rpc" ]; then du -sb "$HOME/.foundry/cache/rpc" | cut -f1; else echo 0; fi; }
-        unset FORK_BLOCK_NUMBER_MAINNET
-        if [ -n "$BLOCK" ]; then
-          echo "Fork pinned at block $BLOCK, RPC cache restored from: $RESTORED"
-          before=$(cache_size)
-        fi
-        failed=0
-        pinned_ok=true
-        while IFS= read -r line; do
-          [ -n "${line//[[:space:]]/}" ] || continue
-          echo "::group::$line"
-          code=0
-          if [ -z "$BLOCK" ]; then
-            bash -eo pipefail -c "$line" < /dev/null || code=$?
-          elif ! FORK_BLOCK_NUMBER_MAINNET=$BLOCK bash -eo pipefail -c "$line" < /dev/null; then
-            # A deployment newer than the pinned block must not fail a pull request: the latest block decides.
-            pinned_ok=false
-            echo "::warning::Failed on pinned block $BLOCK, running again on the latest block: $line"
-            bash -eo pipefail -c "$line" < /dev/null || code=$?
-          fi
-          echo "::endgroup::"
-          if [ "$code" != 0 ]; then
-            echo "::error::Failed (exit code $code): $line"
-            failed=1
-          fi
-        done <<< "$RUN"
-        # Save the cache under a new key when every command passed on the pinned block and the cache grew by more
-        # than 10%. Fuzzed fork tests read a few new slots on every run, which is not worth a save (about 1s).
-        if [ -n "$BLOCK" ] && [ "$pinned_ok" = true ]; then
+        before=$(cache_size)
+        echo "Fork pinned at block $FORK_BLOCK_NUMBER_MAINNET, RPC cache restored from: $RESTORED"
+        if bash -eo pipefail -c "$RUN"; then
+          # Save the cache under a new key when it grew by more than 10%: the tests fetched a lot that was not
+          # cached. Fuzzed fork tests read a few new slots on every run, which is not worth a save (about 1s).
           after=$(cache_size)
-          if [ "$after" -gt $(( before + before / 10 )) ]; then echo "save-key=rpc-$BLOCK-$after" >> "$GITHUB_OUTPUT"; fi
+          if [ "$after" -gt $(( before + before / 10 )) ]; then
+            echo "save-key=$CACHE_KEY-$after" >> "$GITHUB_OUTPUT"
+          fi
+        else
+          # A deployment newer than the pinned block must not fail a pull request: the latest block decides.
+          echo "::warning::Tests failed on pinned block $FORK_BLOCK_NUMBER_MAINNET, running them again on the latest block"
+          unset FORK_BLOCK_NUMBER_MAINNET
+          bash -eo pipefail -c "$RUN"
         fi
-        exit "$failed"
 
     - name: Save RPC cache
       if: steps.run.outputs.save-key

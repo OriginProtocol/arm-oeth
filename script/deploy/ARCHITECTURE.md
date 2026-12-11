@@ -636,11 +636,11 @@ Copy `.env.example` to `.env` and fill in the required values.
 2. Restore forge, the compilers and the Soldeer dependencies from a single cache (`solc: 'false'` leaves solc out)
 3. On a cache miss only: install Foundry, run `forge soldeer install`, download the compilers, save the cache
 
-`.github/actions/fork-test/action.yml` runs test commands, one after the other, on a mainnet fork:
+`.github/actions/fork-test/action.yml` runs a test command against a pinned mainnet block:
 1. Pin `FORK_BLOCK_NUMBER_MAINNET` to the newest finalized block rounded down to a multiple of 7200 (about one day).
-   If that block cannot be read, the commands run on the latest block
+   If that block cannot be read, the command runs once on the latest block
 2. Restore the RPC responses already fetched at that block
-3. Run each command. If one fails, run it again on the latest block, so that a deployment newer than the pinned
+3. Run the command. If it fails, run it again on the latest block, so that a deployment newer than the pinned
    block cannot fail a pull request
 
 ### CI Jobs (`.github/workflows/main.yml`)
@@ -649,8 +649,14 @@ Runs on pull requests and on pushes to `main`, compiled with Solar. Changes limi
 
 | Job | What it runs | Uses Deployment Framework? |
 |-----|--------------|--------------------------|
-| **checks** | Side by side: `forge fmt --check`, full Solar build, `test/unit/**`, LidoARM and EthenaARM invariants (`lite` profile), contract sizes with solc | No |
-| **fork-and-smoke-tests** | `test/fork/**`, then `test/smoke/**`, on the pinned block | Smoke tests only (bootstrap DeployManager) |
+| **build** | `forge fmt --check`, full Solar build | No |
+| **contract-sizes** | Contract sizes with solc | No |
+| **unit-tests** | `test/unit/**` | No |
+| **fork-tests** | `test/fork/**` on the pinned block | No (deploys from scratch) |
+| **smoke-tests** | `test/smoke/**` on the pinned block | Yes (bootstraps DeployManager) |
+| **invariant-tests** | LidoARM and EthenaARM, `lite` profile | No (deploys from scratch) |
+
+Each job runs on its own machine, so the compilers never compete for the CPU.
 
 ### Nightly Jobs (`.github/workflows/nightly.yml`)
 
