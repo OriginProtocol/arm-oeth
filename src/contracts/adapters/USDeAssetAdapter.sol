@@ -46,13 +46,8 @@ contract USDeAssetAdapter is Initializable, IAssetAdapter, IERC1271, OwnableOper
     uint256 public nextPendingIndex;
     /// @notice Whether a nonce has been assigned to an order. It stays reserved after cancellation or claim.
     mapping(uint128 => bool) public reservedNonces;
-    // Reserve the three retired fee and gas slots to preserve proxy storage.
-    uint256[3] private _deprecatedRedeemCosts;
     /// @dev Request ID plus one for each authorized order hash. Zero means no stored authorization.
     mapping(bytes32 => uint256) private orderRequestIdsPlusOne;
-
-    /// @dev Reserved for future proxy storage.
-    uint256[41] private _gap;
 
     modifier onlyARM() {
         require(msg.sender == arm, "Adapter: only ARM");
