@@ -22,10 +22,10 @@ contract SUSDeAssetAdapter is Initializable, IAssetAdapter {
     IStakedUSDe public immutable susde;
     address private immutable usdc;
 
+    /// @dev The USDe owed to the ARM is always assetsExpected * 1e12.
     struct Request {
         uint256 shares;
         uint256 assetsExpected;
-        uint256 usdeAmount;
         address unstaker;
     }
 
@@ -122,7 +122,7 @@ contract SUSDeAssetAdapter is Initializable, IAssetAdapter {
         require(sharesRequested <= shares, "Adapter: too many shares burned");
 
         uint256 id = totalRequests++;
-        requests[id] = Request(sharesRequested, assetsExpected, amount, unstaker);
+        requests[id] = Request(sharesRequested, assetsExpected, unstaker);
 
         emit RedeemRequested(id, sharesRequested, assetsExpected);
     }
@@ -158,13 +158,14 @@ contract SUSDeAssetAdapter is Initializable, IAssetAdapter {
 
             sharesClaimed += request.shares;
             assetsExpected += request.assetsExpected;
-            amount += request.usdeAmount;
+            uint256 usdeAmount = request.assetsExpected * USDE_SCALE;
+            amount += usdeAmount;
             delete requests[cursor++];
 
             if (request.unstaker != address(0)) {
                 uint256 balance = usde.balanceOf(address(this));
                 EthenaUnstaker(request.unstaker).claimUnstake();
-                require(usde.balanceOf(address(this)) - balance == request.usdeAmount, "Adapter: unstake mismatch");
+                require(usde.balanceOf(address(this)) - balance == usdeAmount, "Adapter: unstake mismatch");
             }
         }
         require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");

@@ -250,8 +250,8 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         vm.warp(block.timestamp + 1 hours);
         (uint256 secondShares,) = susdeAdapter.requestRedeem(100e18);
 
-        (,, uint256 firstAmount, address firstUnstaker) = susdeAdapter.requests(0);
-        (,, uint256 secondAmount, address secondUnstaker) = susdeAdapter.requests(1);
+        (, uint256 firstExpected, address firstUnstaker) = susdeAdapter.requests(0);
+        (, uint256 secondExpected, address secondUnstaker) = susdeAdapter.requests(1);
         assertNotEq(firstUnstaker, secondUnstaker);
         assertEq(EthenaUnstaker(firstUnstaker).arm(), address(susdeAdapter));
         assertEq(EthenaUnstaker(secondUnstaker).arm(), address(susdeAdapter));
@@ -261,13 +261,13 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         assertEq(second.cooldownEnd, first.cooldownEnd + 1 hours);
 
         vm.warp(first.cooldownEnd);
-        _claimSUSDe(firstShares, firstAmount);
+        _claimSUSDe(firstShares, firstExpected * 1e12);
         assertFalse(susdeAdapter.isClaimable(1));
         vm.expectRevert(bytes4(keccak256("InvalidCooldown()")));
         susdeAdapter.redeem(secondShares);
 
         vm.warp(second.cooldownEnd);
-        _claimSUSDe(secondShares, secondAmount);
+        _claimSUSDe(secondShares, secondExpected * 1e12);
     }
 
     function test_SUSDe_NativeCooldown_ReturnsUSDeAfterCooldownIsDisabled() public {
@@ -293,14 +293,14 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
         uint256 expectedShares = susde.previewWithdraw(rounded);
 
         (shares,) = susdeAdapter.requestRedeem(100e18);
-        (uint256 queuedShares,, uint256 queuedAmount, address unstaker) = susdeAdapter.requests(0);
+        (uint256 queuedShares, uint256 queuedExpected, address unstaker) = susdeAdapter.requests(0);
 
         assertEq(shares, expectedShares);
         assertEq(queuedShares, shares);
         assertLt(shares, 100e18, "rounding keeps some sUSDe");
         assertEq(susde.balanceOf(address(this)), 100e18 - shares);
         assertEq(susde.balanceOf(unstaker), 0, "all transferred shares burned");
-        assertEq(queuedAmount, rounded);
+        assertEq(queuedExpected * 1e12, rounded);
         assertEq(susde.cooldowns(unstaker).underlyingAmount, rounded);
         return (shares, rounded);
     }
