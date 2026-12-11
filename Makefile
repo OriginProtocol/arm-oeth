@@ -126,9 +126,13 @@ test-invariants:
 # ║                                 COVERAGE                                     ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
+# Skipped by coverage, gas and snapshot: the smoke tests. They need a prior build and isolation off (see
+# test-smoke), and turning isolation off here would change the gas figures of everything else.
+SKIP_SMOKE      := --no-match-path 'test/smoke/**'
+
 coverage:
 	$(call fresh-out,$(SOLAR))
-	forge coverage --use $(SOLAR) --report lcov
+	forge coverage --use $(SOLAR) --report lcov $(SKIP_SMOKE)
 
 coverage-html: coverage
 	genhtml ./lcov.info -o coverage --branch-coverage
@@ -138,13 +142,10 @@ coverage-html: coverage
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
 # Gas figures below come from Solar bytecode, not from the solc bytecode that gets deployed.
-# Skipped: the smoke tests (need isolation off, see test-smoke, which would change the gas figures of
-# everything else).
-GAS_SKIP        := --no-match-path 'test/smoke/**'
 
 gas:
 	$(call fresh-out,$(SOLAR))
-	forge test --use $(SOLAR) --gas-report $(GAS_SKIP)
+	forge test --use $(SOLAR) --gas-report $(SKIP_SMOKE)
 
 # Per-swap gas snapshots. `--isolate` runs each swap as its own transaction so storage warmed during
 # setUp() is cold again, making the recorded gas realistic and comparable between calls.
@@ -154,7 +155,7 @@ gas-swap:
 
 snapshot:
 	$(call fresh-out,$(SOLAR))
-	forge snapshot --use $(SOLAR) $(GAS_SKIP)
+	forge snapshot --use $(SOLAR) $(SKIP_SMOKE)
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  DEPLOY                                      ║

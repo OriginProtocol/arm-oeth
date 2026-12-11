@@ -42,7 +42,7 @@ Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check`
     wrongly under Solar.
 - Smoke tests run with isolation off (`FOUNDRY_ISOLATE=false`, set by `make test-smoke`, `make test` and CI): on
   forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode. This is independent of the compiler.
-  `make gas`, `make snapshot` and `pnpm test` skip the smoke tests.
+  `make coverage`, `make gas`, `make snapshot` and `pnpm test` skip the smoke tests.
 - `out/` and `cache/` are shared by both compilers and forge reuses whatever is there. Before a hand-typed
   `forge script` (with or without `--broadcast`), run `forge clean` and pass `--use 0.8.36`, or Solar bytecode is deployed.
 - Never set `FOUNDRY_SOLC` or `DAPP_SOLC` in `.env` or the shell: they override `--use`.
