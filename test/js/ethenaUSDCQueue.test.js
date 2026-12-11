@@ -1,12 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const {
-  AbiCoder,
-  Interface,
-  ZeroAddress,
-  ZeroHash,
-  keccak256,
-} = require("ethers");
+const { Interface, ZeroAddress, ZeroHash, keccak256 } = require("ethers");
 const { ProviderError } = require("hardhat/internal/core/providers/errors");
 const { mainnet } = require("../../src/js/utils/addresses");
 const { getArmBaseSymbols } = require("../../src/js/utils/arm");
@@ -15,11 +9,9 @@ const {
   ADAPTER_ABI,
   buildOrder,
   createEthenaClient,
-  estimateRedeemGasUSDC,
   recoverOrder,
 } = require("../../src/js/utils/ethenaUSDC");
 const {
-  DEFAULT_ETHENA_GAS_TOLERANCE,
   settlePendingRequests,
   settleRequest,
   claimReadyRequests,
@@ -71,8 +63,10 @@ const fixture = ({
   const transactions = new Map();
   const logs = [];
   let timestamp = 1000;
+  let nextPendingIndex = 0;
   let status = "not_found";
   let quoteNumber = 0;
+  let minimumPayout = 99_900_000n;
   const tx = (name) => {
     calls.push(name);
     return { name };
@@ -81,10 +75,13 @@ const fixture = ({
     getAddress: async () => address,
     asset: async () => mainnet.USDC,
     usde: async () => mainnet.USDe,
-    maxRedeemFeeBps: async () => 10n,
+    minimumRedeemUSDC: async (id) => {
+      assert.equal(typeof id, "bigint");
+      return minimumPayout;
+    },
     reservedNonces: async (nonce) => reserved.has(nonce),
     requests: async (id) => requests[Number(id)],
-    nextPendingIndex: async () => 0n,
+    nextPendingIndex: async () => BigInt(nextPendingIndex),
     totalRequests: async () => BigInt(requests.length),
     orderExecuted: async (id) => executed.has(Number(id)),
     claimUnstake: async (id) => {
@@ -141,8 +138,19 @@ const fixture = ({
     },
     arm: {
       claimBaseAssetRedeem: async (base, shares) => {
+        let next = nextPendingIndex;
+        let remaining = shares;
+        while (remaining > 0n && executed.has(next)) {
+          remaining -= requests[next].shares;
+          next++;
+        }
+        assert.equal(
+          remaining,
+          0n,
+          "claim must cover a whole executed FIFO prefix",
+        );
         calls.push({ claim: shares, base });
-        return tx("claimBaseAssetRedeem");
+        return { ...tx("claimBaseAssetRedeem"), next };
       },
     },
     baseAddress: mainnet.sUSDe,
@@ -170,8 +178,13 @@ const fixture = ({
         return { tx: "ethena-tx" };
       },
     },
-    confirm: async (transaction) => calls.push(`confirmed:${transaction.name}`),
+    confirm: async (transaction) => {
+      calls.push(`confirmed:${transaction.name}`);
+      if (transaction.name === "claimBaseAssetRedeem")
+        nextPendingIndex = transaction.next;
+    },
     log: () => {},
+    logError: () => {},
   };
   return {
     ctx,
@@ -184,6 +197,9 @@ const fixture = ({
     },
     setStatus: (value) => {
       status = value;
+    },
+    setMinimumPayout: (value) => {
+      minimumPayout = value;
     },
   };
 };
@@ -312,6 +328,7 @@ test("RFQ uses the entire USDe request, preserves 18/6 decimal amounts and exact
   const { ctx } = fixture();
   const order = await buildOrder({
     ...ctx,
+    id: 0n,
     quote: quote(),
     amount: 100n * 10n ** 18n,
     timestamp: 1000,
@@ -362,19 +379,16 @@ test("request amounts use 18-decimal shares and liquidity thresholds use 6-decim
   await requestForContext(ctx, {}, async () => 0n);
   assert.deepEqual(calls, []);
 
-  const feeError = Object.assign(
-    new Error("Adapter: expected costs exceed fee cap"),
-    {
-      code: "CALL_EXCEPTION",
-      reason: "Adapter: expected costs exceed fee cap",
-    },
-  );
+  const dustError = Object.assign(new Error("Adapter: amount too small"), {
+    code: "CALL_EXCEPTION",
+    reason: "Adapter: amount too small",
+  });
   ctx.arm.requestBaseAssetRedeem.staticCall = async () => {
-    throw feeError;
+    throw dustError;
   };
   await requestForContext(ctx, {}, async () => 500n * 10n ** 18n);
   assert(calls.every((call) => !call.requested));
-  await assert.rejects(requestForContext(ctx, { amount: "500" }), feeError);
+  await assert.rejects(requestForContext(ctx, { amount: "500" }), dustError);
 
   const rpcError = new Error("RPC unavailable");
   ctx.arm.requestBaseAssetRedeem.staticCall = async () => {
@@ -384,137 +398,6 @@ test("request amounts use 18-decimal shares and liquidity thresholds use 6-decim
     requestForContext(ctx, {}, async () => 1n),
     rpcError,
   );
-});
-
-const redeemCostFixture = ({
-  fee = 2n,
-  gas = 1_500_000n,
-  grossAssets = 10_000_000_000n,
-} = {}) => {
-  const { ctx, calls } = fixture();
-  ctx.baseSymbol = "USDE";
-  Object.assign(ctx.adapter, {
-    expectedRedeemFeeBps: async () => 2n,
-    expectedRedeemGasUSDC: async () => 1_000_000n,
-    MAX_USDE_PER_REQUEST: async () => 10_000_000n * 10n ** 18n,
-    convertToAssets: async () => grossAssets,
-    setExpectedRedeemCosts: async (newFee, newGas) => {
-      calls.push([newFee, newGas]);
-      return { name: "costs" };
-    },
-  });
-  ctx.api.redeemFeeBps = async (benefactor) => {
-    assert.equal(benefactor, address);
-    return fee;
-  };
-  ctx.estimateGasUSDC = async () => gas;
-  ctx.confirm = async ({ name }) => calls.push("confirmed " + name);
-  ctx.arm.requestBaseAssetRedeem = Object.assign(
-    async () => {
-      calls.push("request");
-      return { name: "request" };
-    },
-    {
-      staticCall: async (_, amount) => {
-        calls.push("simulate");
-        return [amount, 0n];
-      },
-    },
-  );
-  return {
-    calls,
-    run: (tolerance = DEFAULT_ETHENA_GAS_TOLERANCE) =>
-      requestForContext(
-        ctx,
-        { tolerance },
-        async () => grossAssets * 10n ** 12n,
-      ),
-  };
-};
-
-test("Ethena refreshes costs on the gas tolerance boundary or any fee change", async () => {
-  for (const [estimate, tolerance, expectedCosts] of [
-    [{ gas: 1_499_999n }, undefined, null],
-    [{ gas: 1_500_000n }, undefined, [2n, 1_500_000n]],
-    [{ gas: 500_000n }, undefined, [2n, 500_000n]],
-    [{ gas: 1_500_000n }, "0.75", null],
-    [{ gas: 1_250_000n }, "0.25", [2n, 1_250_000n]],
-    [{ gas: 1_000_000n }, "0", null],
-    [{ fee: 3n, gas: 1_200_000n }, "0.75", [3n, 1_200_000n]],
-  ]) {
-    const { calls, run } = redeemCostFixture(estimate);
-    await run(tolerance);
-    const update = expectedCosts ? [expectedCosts, "confirmed costs"] : [];
-    assert.deepEqual(calls, [
-      ...update,
-      "simulate",
-      "request",
-      "confirmed request",
-    ]);
-  }
-});
-
-test("Ethena skips requests whose fresh estimates exceed the adapter limits", async () => {
-  for (const estimate of [
-    { gas: 1_100_000n, grossAssets: 1_300_000_000n },
-    { gas: 10_000_001n },
-    { fee: 11n },
-  ]) {
-    const { calls, run } = redeemCostFixture(estimate);
-    await run("0.5");
-    assert.deepEqual(calls, []);
-  }
-  await assert.rejects(redeemCostFixture().run("-0.5"), /nonnegative/);
-});
-
-test("Ethena client reads the USDC fee for the adapter benefactor", async () => {
-  const api = createEthenaClient("https://example.invalid", async (config) => {
-    assert.equal(config.url, "/fees");
-    assert.deepEqual(config.params, { benefactor: address });
-    return {
-      status: 200,
-      data: {
-        fees: [
-          { token: "USDT", fee_bps: 9 },
-          { token: "USDC", fee_bps: 3 },
-        ],
-      },
-    };
-  });
-  assert.equal(await api.redeemFeeBps(address), 3n);
-
-  const invalid = createEthenaClient("https://example.invalid", async () => ({
-    status: 200,
-    data: { fees: [{ token: "USDC", fee_bps: 0.1 }] },
-  }));
-  await assert.rejects(invalid.redeemFeeBps(address), /fee unavailable/);
-});
-
-test("Ethena relayer gas estimate converts wei to USDC with both feeds", async () => {
-  const abi = new Interface([
-    "function decimals() view returns (uint8)",
-    "function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)",
-  ]);
-  const coder = AbiCoder.defaultAbiCoder();
-  const provider = {
-    getBlock: async () => ({ number: 42, timestamp: 10_000 }),
-    getFeeData: async () => ({ gasPrice: 2_000_000_000n }),
-    call: async ({ to, data, blockTag }) => {
-      assert.equal(blockTag, 42);
-      if (data === abi.getFunction("decimals").selector)
-        return coder.encode(["uint8"], [8]);
-      const price = to.toLowerCase().startsWith("0x5f4e")
-        ? 3000n * 10n ** 8n
-        : 96_000_000n;
-      return coder.encode(
-        ["uint80", "int256", "uint256", "uint256", "uint80"],
-        [1, price, 9_000, 9_000, 1],
-      );
-    },
-  };
-  assert.equal(await estimateRedeemGasUSDC(provider), 1_250_000n);
-  provider.getBlock = async () => ({ number: 42, timestamp: 20_000 });
-  await assert.rejects(estimateRedeemGasUSDC(provider), /stale ETH\/USD price/);
 });
 
 test("automatic requests skip expected Hardhat reverts and surface other failures", async () => {
@@ -535,13 +418,13 @@ test("automatic requests skip expected Hardhat reverts and surface other failure
   };
   const runAutomatic = () =>
     requestForContext(ctx, {}, async () => 500n * 10n ** 18n);
-  const reason = "Adapter: expected costs exceed fee cap";
+  const reason = "Adapter: amount too small";
   const data = iface.encodeErrorResult("Error", [reason]);
-  const feeError = simulate(data);
+  const dustError = simulate(data);
   await runAutomatic();
   await assert.rejects(
     requestForContext(ctx, { amount: "500" }),
-    (error) => error === feeError,
+    (error) => error === dustError,
   );
 
   simulate({ data });
@@ -583,14 +466,13 @@ test("automatic request logs the capped share amount from simulation", async () 
   ]);
 });
 
-test("unsafe, mismatched or excessive-fee RFQs are rejected before authorization", async () => {
+test("unsafe and mismatched RFQs are rejected before authorization", async () => {
   const { ctx } = fixture();
   for (const bad of [
     { collateral_asset_address: mainnet.USDe },
     { usde_address: mainnet.USDC },
     { minting_contract_address: address },
     { usde_amount: "99000000000000000000" },
-    { collateral_amount: "99000000" },
     { collateral_amount: 99_900_000 },
     { collateral_amount: "0" },
     { side: "MINT" },
@@ -599,6 +481,7 @@ test("unsafe, mismatched or excessive-fee RFQs are rejected before authorization
     await assert.rejects(
       buildOrder({
         ...ctx,
+        id: 0n,
         quote: { ...quote(), ...bad },
         amount: 100n * 10n ** 18n,
         timestamp: 1000,
@@ -611,11 +494,71 @@ test("unsafe, mismatched or excessive-fee RFQs are rejected before authorization
   await assert.rejects(
     buildOrder({
       ...ctx,
+      id: 0n,
       quote: quote(),
       amount: 100n * 10n ** 18n,
       timestamp: 1000,
     }),
     /Minting unavailable/,
+  );
+});
+
+test("a below-floor quote leaves the request queued for retry", async () => {
+  const { ctx, calls, requests, setMinimumPayout } = fixture();
+  setMinimumPayout(99_900_001n);
+  await settleRequest(ctx, 0n);
+  assert.equal(requests[0].orderHash, ZeroHash);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].quote, requests[0].usdeAmount);
+});
+
+test("a tighter floor cancels even a pending order before authorizing a fresh quote", async () => {
+  const { ctx, calls, requests, setStatus, setMinimumPayout } = fixture();
+  await settleRequest(ctx, 0n);
+  const oldHash = requests[0].orderHash;
+  setStatus("pending");
+  setMinimumPayout(100_000_000n);
+  const originalQuote = ctx.api.quote;
+  ctx.api.quote = async (...args) => ({
+    ...(await originalQuote(...args)),
+    collateral_amount: "100000000",
+  });
+  calls.length = 0;
+  await settleRequest(ctx, 0n);
+  assert.notEqual(requests[0].orderHash, oldHash);
+  assert(
+    calls.indexOf("confirmed:cancelOrder") < calls.indexOf("authorizeOrder"),
+  );
+  assert.equal(
+    calls.find((call) => call.submitted).submitted.collateral_amount,
+    100_000_000n,
+  );
+});
+
+test("a floor increase never cancels an order that executed during recovery", async () => {
+  const { ctx, calls, executed } = fixture();
+  await settleRequest(ctx, 0n);
+  calls.length = 0;
+  ctx.adapter.minimumRedeemUSDC = async () => {
+    executed.add(0);
+    return 100_000_000n;
+  };
+  await settleRequest(ctx, 0n);
+  assert.deepEqual(calls, []);
+});
+
+test("a floor increase after authorization prevents API submission", async () => {
+  const { ctx, calls, requests, setMinimumPayout } = fixture();
+  const confirm = ctx.confirm;
+  ctx.confirm = async (transaction, name) => {
+    await confirm(transaction, name);
+    if (name === "authorizeOrder") setMinimumPayout(100_000_000n);
+  };
+  await settleRequest(ctx, 0n);
+  assert.notEqual(requests[0].orderHash, ZeroHash);
+  assert.equal(
+    calls.some((call) => call.submitted),
+    false,
   );
 });
 
@@ -630,33 +573,133 @@ test("ready USDe or zero-day sUSDe requests confirm authorization before API sub
   assert.equal(calls.find((call) => call.quote).quote, 100n * 10n ** 18n);
 });
 
-test("executed requests leave room to settle the next request and reach the claim minimum", async () => {
+test("settlement clears a previously executed head below the claim threshold before quoting the next", async () => {
   const { ctx, calls, requests, executed } = fixture();
   requests.push(request(), request());
-
-  await settlePendingRequests(ctx, { maxRequests: 1 });
+  await settlePendingRequests(ctx);
   executed.add(0);
-  await claimReadyRequests(ctx, { minAmount: 150 });
-  assert.equal(
-    calls.some((call) => call.claim),
-    false,
-  );
+  assert.equal(requests[0].usdcAmount, 99_900_000n);
 
+  calls.length = 0;
   await settlePendingRequests(ctx, { maxRequests: 1 });
+
+  assert.equal(calls[0].claim, requests[0].shares);
+  const quoteIndex = calls.findIndex((call) => call.quote);
+  assert(quoteIndex > calls.indexOf("confirmed:claimBaseAssetRedeem"));
+  assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
   assert.notEqual(requests[1].orderHash, ZeroHash);
   assert.equal(requests[2].orderHash, ZeroHash);
-
-  executed.add(1);
-  await claimReadyRequests(ctx, { minAmount: 150 });
-  assert.equal(calls.find((call) => call.claim).claim, 160n * 10n ** 18n);
 });
 
-test("settlement continues across failed requests and bases, then reports failure", async () => {
+test("settlement claims an order that executes during submission even on the last attempt", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request());
+  const submit = ctx.api.submit;
+  ctx.api.submit = async (order) => {
+    const result = await submit(order);
+    executed.add(0);
+    return result;
+  };
+
+  await settlePendingRequests(ctx, { maxRequests: 1 });
+
+  const submission = calls.findIndex((call) => call.submitted);
+  const claim = calls.findIndex((call) => call.claim);
+  assert(submission >= 0 && claim > submission);
+  assert.equal(calls[claim].claim, requests[0].shares);
+  assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
+  assert.equal(requests[1].orderHash, ZeroHash);
+});
+
+test("settlement can quote the next head after same-run execution and confirmed claim", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request());
+  const submit = ctx.api.submit;
+  ctx.api.submit = async (order) => {
+    const result = await submit(order);
+    executed.add(Number(await ctx.adapter.nextPendingIndex()));
+    return result;
+  };
+
+  await settlePendingRequests(ctx, { maxRequests: 2 });
+
+  assert.equal(await ctx.adapter.nextPendingIndex(), 2n);
+  assert.equal(calls.filter((call) => call.submitted).length, 2);
+  assert(
+    calls.findLastIndex((call) => call.quote) >
+      calls.indexOf("confirmed:claimBaseAssetRedeem"),
+  );
+});
+
+test("settlement stops at a head that is cooling down, below the floor or pending", async () => {
+  for (const condition of ["cooling down", "below the floor", "pending"]) {
+    const { ctx, calls, requests, setMinimumPayout, setStatus } = fixture();
+    requests.push(request());
+    if (condition === "cooling down") requests[0].unstaker = unstaker;
+    if (condition === "below the floor") setMinimumPayout(99_900_001n);
+    if (condition === "pending") {
+      await settleRequest(ctx, 0n);
+      setStatus("pending");
+    }
+    calls.length = 0;
+
+    await settlePendingRequests(ctx);
+
+    assert.equal(await ctx.adapter.nextPendingIndex(), 0n, condition);
+    assert.equal(requests[1].orderHash, ZeroHash, condition);
+    assert.equal(
+      calls.some((call) => call.submitted || call.claim),
+      false,
+      condition,
+    );
+    assert.equal(
+      calls.filter((call) => call.quote).length,
+      condition === "below the floor" ? 1 : 0,
+      condition,
+    );
+  }
+});
+
+test("settlement caps the executed prefix it claims and leaves later RFQs for another run", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request(), request());
+  executed.add(0);
+  executed.add(1);
+  requests[0].usdcAmount = 99_900_000n;
+  requests[1].usdcAmount = 99_900_000n;
+
+  await settlePendingRequests(ctx, { maxRequests: 1 });
+
+  assert.equal(calls.filter((call) => call.claim).length, 1);
+  assert.equal(await ctx.adapter.nextPendingIndex(), 1n);
+  assert.equal(
+    calls.some((call) => call.quote),
+    false,
+  );
+});
+
+test("settlement stops before the next RFQ when the head claim fails", async () => {
+  const { ctx, calls, requests, executed } = fixture();
+  requests.push(request());
+  executed.add(0);
+  requests[0].usdcAmount = 99_900_000n;
+  ctx.arm.claimBaseAssetRedeem = async () => {
+    throw new Error("claim reverted");
+  };
+
+  await assert.rejects(settlePendingRequests(ctx), /claim reverted/);
+  assert.equal(
+    calls.some((call) => call.quote),
+    false,
+  );
+});
+
+test("settlement stops at a failed head and continues on other bases", async () => {
   const usde = fixture();
   const susde = fixture();
   usde.requests.push(request(), request());
   const quoteForUSDe = usde.ctx.api.quote;
-  const quoteError = new Error("RFQ exceeds the fee cap");
+  const quoteError = new Error("RFQ API unavailable");
   usde.ctx.api.quote = async (...args) => {
     usde.ctx.api.quote = quoteForUSDe;
     throw quoteError;
@@ -683,18 +726,18 @@ test("settlement continues across failed requests and bases, then reports failur
     (error) => {
       assert(error instanceof AggregateError);
       assert.equal(error.errors.length, 1);
-      assert.equal(error.errors[0].cause.errors[0].cause, quoteError);
+      assert.equal(error.errors[0].cause.cause, quoteError);
       return true;
     },
   );
 
   assert.deepEqual(requestErrors, [
-    "Ethena USDE request 0: RFQ exceeds the fee cap",
+    "Ethena USDE request 0: RFQ API unavailable",
   ]);
   assert.equal(usde.requests[0].orderHash, ZeroHash);
-  assert.notEqual(usde.requests[1].orderHash, ZeroHash);
+  assert.equal(usde.requests[1].orderHash, ZeroHash);
   assert.equal(usde.requests[2].orderHash, ZeroHash);
-  assert.equal(usde.calls.filter((call) => call.submitted).length, 1);
+  assert.equal(usde.calls.filter((call) => call.submitted).length, 0);
   assert.equal(susde.calls.filter((call) => call.submitted).length, 1);
 });
 
@@ -892,6 +935,7 @@ test("replacement after the last read makes stale cancellation revert without su
   const staleHash = requests[0].orderHash;
   const replacement = await buildOrder({
     ...ctx,
+    id: 0n,
     quote: { ...quote(), rfq_id: "RFQ-CONCURRENT" },
     amount: requests[0].usdeAmount,
     timestamp: 1000,
@@ -972,6 +1016,7 @@ test("API requests use exact amounts, EIP1271 query parameters and safe JSON ser
   const { ctx } = fixture();
   const order = await buildOrder({
     ...ctx,
+    id: 0n,
     quote: quote(),
     amount: 100n * 10n ** 18n,
     timestamp: 1000,

@@ -154,10 +154,6 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
         admin.grantRole(keccak256("REDEEMER_ROLE"), address(this));
         if (!admin.isWhitelistedBenefactor(address(adapter))) admin.addWhitelistedBenefactor(address(adapter));
         vm.stopPrank();
-        vm.startPrank(adapter.owner());
-        adapter.setExpectedRedeemCosts(0, 1e6);
-        adapter.setMaxRedeemFee(10);
-        vm.stopPrank();
         deal(address(usdc), address(minting), 1_000_000e6);
         uint256 beforeAdapterUSDe = usde.balanceOf(address(adapter));
         uint256 beforeAdapterUSDC = usdc.balanceOf(address(adapter));
@@ -180,7 +176,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
             address(adapter),
             address(adapter),
             Mainnet.USDC,
-            uint128(amount * 9_995 / (10_000 * 1e12)), // 5 bps discount = 0.05%.
+            uint128(adapter.minimumRedeemUSDC(id)),
             uint128(amount)
         );
         vm.prank(adapter.owner());
@@ -209,7 +205,7 @@ contract Fork_USDCEthenaARM_Smoke_Test is AbstractSmokeTest {
             assertEq(queuedShares, requested, "queued shares");
             amount = queuedAmount;
         }
-        expected = amount / 1e12 - 1e6;
+        expected = amount / 1e12;
         assertGt(requested, 0, "requested shares");
         assertLe(requested, 1_000e18, "requested share limit");
         assertEq(assetsExpected, expected, "expected USDC");

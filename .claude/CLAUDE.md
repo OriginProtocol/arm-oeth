@@ -95,3 +95,10 @@ make simulate             # Dry run mainnet (default)
 - Test base class: `test/Base.sol` with standard accounts (alice, bob, charlie) and shared setup
 - Dependencies managed by Soldeer (configured in `foundry.toml [dependencies]` section, not npm) for Solidity libs
 - Prefer flat structure with early returns over deeply nested if/else blocks
+
+### Solidity Formatting and NatSpec
+
+- Keep consecutive `require` statements together. Leave one blank line after the last check when another statement follows in the same block.
+- Leave one blank line before an `emit` or `return` when it follows another statement in the same block.
+- Add NatSpec to functions of every visibility, constructors, and public state variables. Document each named parameter with `@param` and describe returned values with `@return`.
+- Give concrete unit examples for scaled or non-obvious values. For example, `500 = 5% fee`, `0.1e18 = 10% buffer`, and `1e6 = 1 USDC`.

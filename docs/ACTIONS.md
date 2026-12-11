@@ -125,19 +125,17 @@ Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the 
 
 ## USDC ARM — mainnet
 
-When `autoRequestUSDCWithdraw` selects USDE or SUSDE, it reads the adapter's
-Ethena USDC fee schedule and estimates Ethena's relayer gas cost from a
-200,000-gas budget, the current Ethereum gas price, and the ETH/USDC exchange
-rate. The estimate is refreshed before queuing when the fee changes or the
-gas estimate moves by at least `--tolerance` USDC (default `0.5`). Requests
-whose fresh cost estimate exceeds the adapter's limits are skipped.
-`--tolerance` applies only to Ethena requests.
+Ethena requests queue gross USDe value. Settlement uses the selected base's
+live ARM cross price as the minimum net USDC payout, including fee and gas
+deductions. Quotes below that floor remain queued for retry. The USDe adapter
+also supports unwind. If a price increase invalidates an authorized order,
+settlement cancels it once it confirms the order has not executed, then requotes.
 
 | Action                     | Cron          | Description                                                                         |
 | -------------------------- | ------------- | ----------------------------------------------------------------------------------- |
 | `autoRequestUSDCWithdraw`  | `14 * * * *`  | Submit Paxos redemptions by default. Queue Ethena redemptions when selected.        |
-| `settleUSDCEthenaWithdraw` | Not scheduled | Release eligible sUSDe cooldowns and authorize and submit Ethena RFQs.              |
-| `unwindUSDCEthenaWithdraw` | Not scheduled | Return USDe from an unexecuted Ethena FIFO head to the USDC ARM. |
+| `settleUSDCEthenaWithdraw` | `*/10 * * * *` | Settle Ethena RFQs and claim executed requests in FIFO order. |
+| `unwindUSDCEthenaWithdraw` | Not scheduled | Return USDe from the USDe adapter’s unexecuted FIFO head to the USDC ARM. |
 | `autoClaimUSDCWithdraw`    | `44 * * * *`  | Claim settled Paxos redemptions by default. Claim Ethena redemptions when selected. |
 | `collectUSDCFees`          | `50 23 * * *` | Collect fees from USDC ARM                                                          |
 | `allocateUSDC`             | `26 * * * *`  | Allocate liquidity for USDC ARM                                                     |
@@ -151,22 +149,28 @@ opt in to Ethena or `--bases all` to discover all supported registered bases.
 If discovery finds unsupported bases, the action processes supported bases
 first, then fails with the list of bases it skipped.
 The Ethena adapters cap each withdrawal request at 10 million underlying USDe.
-Automatic requests skip amounts the adapter rejects as too small or above the
-redemption cost cap, including when Hardhat returns raw revert data.
-The claim action's `--max-requests` defaults to 20 whole FIFO requests per
-Ethena adapter. Run settlement between request and claim. See the
-[Ethena rollout and scheduling instructions](ETHENA_USDC_ADAPTERS.md#talos-withdrawal-actions).
+Automatic requests skip amounts the adapter rejects as too small, including
+when Hardhat returns raw revert data.
+The settlement action claims executed requests at the head without a minimum
+USDC amount before submitting an RFQ for the next head. If the head is still
+cooling down or awaiting an acceptable quote or on-chain execution, settlement
+stops for that adapter until the next run. The separate claim action remains
+available for catch-up and defaults to 20 whole FIFO requests per Ethena
+adapter. See the [Ethena rollout and scheduling instructions](ETHENA_USDC_ADAPTERS.md#talos-withdrawal-actions).
 
-For a stuck Ethena FIFO head, run `unwindUSDCEthenaWithdraw` manually with
-`--base`, `--request-id`, and `--order-hash`. Use the current head ID and
-authorization hash. An unauthorized request uses the zero hash.
+For a stuck USDe FIFO head, run `unwindUSDCEthenaWithdraw` manually with
+`--base USDE`, `--request-id`, and `--order-hash`. Use the current head ID and
+authorization hash. An unauthorized request uses the zero hash. Queued sUSDe
+redemptions stay pending until they settle in USDC.
+See the [cross-price floor and liquidity trade-off](ETHENA_USDC_ADAPTERS.md#cross-price-floor-and-liquidity-trade-off)
+for what happens when quotes stay below the floor.
 
 The settlement action accepts the following flags.
 
 | Flag                | Default  | Description                                                          |
 | ------------------- | -------- | -------------------------------------------------------------------- |
 | `--bases`           | `all`    | Discover registered Ethena bases or select `USDE`, `SUSDE`, or both. |
-| `--max-requests`    | `20`     | Maximum settlement attempts per adapter, excluding executed requests. |
+| `--max-requests`    | `20`     | Per-adapter limits on settlement attempts and claims of previously executed requests. |
 | `--order-ttl`       | `120`    | RFQ validity in seconds, up to 900.                                  |
 | `--lookback-blocks` | `10_000` | Blocks to search when recovering an existing RFQ authorization.      |
 
