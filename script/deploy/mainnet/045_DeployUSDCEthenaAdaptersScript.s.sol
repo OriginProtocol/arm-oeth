@@ -32,12 +32,7 @@ contract $045_DeployUSDCEthenaAdaptersScript is AbstractDeployScript("045_Deploy
             abi.encodeCall(USDeAssetAdapter.initialize, (Mainnet.ARM_TALOS_RELAYER))
         );
         address susdeImpl = address(new SUSDeAssetAdapter(arm, Mainnet.USDE, Mainnet.USDC, Mainnet.SUSDE));
-        _deployAdapter(
-            "USDC_ARM_SUSDE_ADAPTER",
-            susdeImpl,
-            owner,
-            abi.encodeCall(SUSDeAssetAdapter.initialize, (Mainnet.ARM_TALOS_RELAYER))
-        );
+        _deployAdapter("USDC_ARM_SUSDE_ADAPTER", susdeImpl, owner, abi.encodeCall(SUSDeAssetAdapter.initialize, ()));
     }
 
     /// @dev Deploy and initialize an adapter proxy and record its addresses.

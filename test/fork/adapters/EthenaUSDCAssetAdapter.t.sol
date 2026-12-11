@@ -44,7 +44,7 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
             _proxy(address(new USDeAssetAdapter(address(this), Mainnet.USDE, Mainnet.USDC, address(minting))))
         );
         susdeAdapter = SUSDeAssetAdapter(
-            _proxy(address(new SUSDeAssetAdapter(address(this), Mainnet.USDE, Mainnet.USDC, Mainnet.SUSDE)))
+            _susdeProxy(address(new SUSDeAssetAdapter(address(this), Mainnet.USDE, Mainnet.USDC, Mainnet.SUSDE)))
         );
         IEthenaAdmin admin = IEthenaAdmin(address(minting));
         vm.startPrank(admin.owner());
@@ -57,6 +57,12 @@ contract Fork_EthenaUSDCAssetAdapter_Test is Test {
     function _proxy(address impl) internal returns (address) {
         Proxy proxy = new Proxy();
         proxy.initialize(impl, address(this), abi.encodeCall(USDeAssetAdapter.initialize, (address(this))));
+        return address(proxy);
+    }
+
+    function _susdeProxy(address impl) internal returns (address) {
+        Proxy proxy = new Proxy();
+        proxy.initialize(impl, address(this), abi.encodeCall(SUSDeAssetAdapter.initialize, ()));
         return address(proxy);
     }
 
