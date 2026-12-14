@@ -1,82 +1,170 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.36;
 
+import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20, IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {IStakedUSDe} from "../Interfaces.sol";
+import {IARMBaseAssets, IAssetAdapter, IStakedUSDe} from "../Interfaces.sol";
 import {EthenaUnstaker} from "../EthenaUnstaker.sol";
-import {AbstractEthenaUSDCAssetAdapter} from "./AbstractEthenaUSDCAssetAdapter.sol";
 
-/// @notice Redeems sUSDe into USDe, then settles USDC through Ethena's mint/redeem service.
-/// @dev Supports both zero cooldown ERC4626 redemption and parallel native cooldown requests.
-contract SUSDeAssetAdapter is AbstractEthenaUSDCAssetAdapter {
+/// @notice Queues sUSDe withdrawals and returns the underlying USDe to the USDC ARM.
+contract SUSDeAssetAdapter is Initializable, IAssetAdapter {
     using SafeERC20 for IERC20;
 
-    IStakedUSDe public immutable susde;
-    // Preserve the storage slot formerly used for cooldown remainders.
-    uint256 private _deprecatedUnstakeRemainders;
-    address private unstakerImplementation;
+    uint256 private constant USDE_SCALE = 1e12;
 
-    constructor(address _arm, address _usde, address _usdc, address _minting, address _susde)
-        AbstractEthenaUSDCAssetAdapter(_arm, _usde, _usdc, _minting)
-    {
-        susde = IStakedUSDe(_susde);
-        require(susde.asset() == _usde, "Adapter: invalid sUSDe");
+    /// @notice USDC ARM proxy that requests and claims redemptions.
+    address public immutable arm;
+    /// @notice Underlying token delivered to the ARM. 1e18 = 1 USDe.
+    IERC20 public immutable usde;
+    /// @notice sUSDe vault. 1e18 = 1 sUSDe share.
+    IStakedUSDe public immutable susde;
+    address private immutable usdc;
+
+    /// @dev The USDe owed to the ARM is assetsExpected * 1e12, plus any cooldown dust below 1e12 wei.
+    struct Request {
+        uint256 shares;
+        uint256 assetsExpected;
+        address unstaker;
     }
 
-    function _initializeAdapter() internal override {
-        // Initialization runs in the adapter proxy, which owns the unstaker's cooldown and claim flow.
+    /// @notice Requests keyed by ID. Claimed entries are cleared.
+    mapping(uint256 => Request) public requests;
+    /// @notice Number of requests ever queued.
+    uint256 public totalRequests;
+    /// @notice First unclaimed request ID.
+    uint256 public nextPendingIndex;
+    address private unstakerImplementation;
+
+    event RedeemRequested(uint256 indexed requestId, uint256 shares, uint256 assetsExpected);
+
+    modifier onlyARM() {
+        require(msg.sender == arm, "Adapter: only ARM");
+
+        _;
+    }
+
+    /// @param _arm USDC ARM proxy.
+    /// @param _usde Underlying USDe token.
+    /// @param _usdc USDC denomination used for ARM accounting.
+    /// @param _susde sUSDe vault token.
+    constructor(address _arm, address _usde, address _usdc, address _susde) {
+        require(_arm != address(0), "Adapter: invalid address");
+        require(
+            IERC20Metadata(_usde).decimals() == 18 && IERC20Metadata(_usdc).decimals() == 6, "Adapter: invalid decimals"
+        );
+
+        arm = _arm;
+        usde = IERC20(_usde);
+        usdc = _usdc;
+        susde = IStakedUSDe(_susde);
+        require(susde.asset() == _usde, "Adapter: invalid sUSDe");
+
+        _disableInitializers();
+    }
+
+    /// @notice Initializes the adapter proxy and deploys a template for independent cooldowns.
+    function initialize() external initializer {
         unstakerImplementation = address(new EthenaUnstaker(address(this), susde));
     }
 
-    /// @notice sUSDe exchange rate at dollar parity in USDC units. 1e6 = 1 USDC before fees.
-    function convertToAssets(uint256 shares) external view returns (uint256) {
+    /// @notice Reports the accounting denomination required by the ARM.
+    /// @return The USDC address.
+    function asset() external view returns (address) {
+        return usdc;
+    }
+
+    /// @notice Values sUSDe at the vault exchange rate and dollar parity.
+    /// @param shares Amount in 18-decimal sUSDe shares.
+    /// @return assets Value in 6-decimal USDC units.
+    function convertToAssets(uint256 shares) external view returns (uint256 assets) {
         return susde.convertToAssets(shares) / USDE_SCALE;
     }
 
-    /// @notice Converts USDC units to sUSDe shares using the current sUSDe exchange rate.
-    function convertToShares(uint256 assets) external view returns (uint256) {
+    /// @notice Converts USDC units to sUSDe shares at the vault exchange rate.
+    /// @param assets Amount in 6-decimal USDC units.
+    /// @return shares Amount in 18-decimal sUSDe shares.
+    function convertToShares(uint256 assets) external view returns (uint256 shares) {
         return susde.convertToShares(assets * USDE_SCALE);
     }
 
-    function requestRedeem(uint256 shares) external onlyARM returns (uint256, uint256) {
+    /// @notice Redeems to the ARM immediately when Ethena has no cooldown, or queues an isolated native cooldown.
+    /// @param shares Maximum amount to burn in 18-decimal sUSDe shares.
+    /// @return sharesRequested Amount burned in 18-decimal sUSDe shares.
+    /// @return assetsExpected Gross pending value in 6-decimal USDC units. Zero for an immediate redemption.
+    function requestRedeem(uint256 shares) external onlyARM returns (uint256 sharesRequested, uint256 assetsExpected) {
         require(shares > 0, "Adapter: zero shares");
-        uint256 maxShares = susde.convertToShares(MAX_USDE_PER_REQUEST);
-        if (shares > maxShares) shares = maxShares;
-        uint256 rounded = _roundRFQAmount(susde.previewRedeem(shares));
-        require(rounded >= USDE_SCALE, "Adapter: amount too small");
+
+        (,,,,,,,, address usdeAdapter) = IARMBaseAssets(arm).baseAssetConfigs(address(usde));
+        require(usdeAdapter != address(0), "Adapter: USDe not registered");
+
+        // Without a cooldown the ARM gets its USDe in the same call: nothing is pending or queued.
         if (susde.cooldownDuration() == 0) {
-            uint256 sharesBurned = susde.withdraw(rounded, address(this), arm);
-            require(sharesBurned <= shares, "Adapter: too many shares burned");
-            return _queue(sharesBurned, rounded, address(0));
+            susde.redeem(shares, arm, arm);
+
+            return (shares, 0);
         }
 
-        uint256 sharesToBurn = susde.previewWithdraw(rounded);
-        require(sharesToBurn <= shares, "Adapter: too many shares required");
-        // Each request has an isolated cooldown: later requests cannot reset earlier withdrawal times.
-        EthenaUnstaker unstaker = EthenaUnstaker(Clones.clone(unstakerImplementation));
-        IERC20(address(susde)).safeTransferFrom(arm, address(unstaker), sharesToBurn);
-        uint256 cooledShares = unstaker.requestUnstakeAssets(rounded);
-        require(cooledShares == sharesToBurn, "Adapter: cooldown shares mismatch");
-        return _queue(cooledShares, rounded, address(unstaker));
+        // The USDe returns to ARM inventory, so the cooldown takes the shares as given.
+        address unstaker = Clones.clone(unstakerImplementation);
+        IERC20(address(susde)).safeTransferFrom(arm, unstaker, shares);
+        sharesRequested = shares;
+        assetsExpected = EthenaUnstaker(unstaker).requestUnstake(shares) / USDE_SCALE;
+        require(assetsExpected > 0, "Adapter: amount too small");
+
+        uint256 id = totalRequests++;
+        requests[id] = Request(sharesRequested, assetsExpected, unstaker);
+
+        emit RedeemRequested(id, sharesRequested, assetsExpected);
     }
 
-    /// @notice Release a native cooldown to this adapter after maturity or when Ethena disables cooldowns.
-    function claimUnstake(uint256 requestId) external onlyOperatorOrOwner {
-        _claimUnstake(requests[requestId]);
+    /// @notice Checks whether a queued cooldown has reached its claim time.
+    /// @param id Request ID.
+    /// @return ready Whether the request can be included in a FIFO claim.
+    function isClaimable(uint256 id) external view returns (bool ready) {
+        Request storage request = requests[id];
+        if (request.shares == 0) return false;
+        if (susde.cooldownDuration() == 0) return true;
+
+        return block.timestamp >= susde.cooldowns(request.unstaker).cooldownEnd;
     }
 
-    function _prepareUnwind(uint256, Request storage request) internal override {
-        if (request.unstaker != address(0)) _claimUnstake(request);
-    }
+    /// @notice Claims a whole FIFO prefix and sends its underlying USDe to the ARM.
+    /// @param shares Total sUSDe shares covered by the claim.
+    /// @return sharesClaimed The sUSDe shares cleared in 18-decimal units.
+    /// @return assetsExpected The original pending value cleared in 6-decimal USDC units.
+    /// @return assetsReceived Zero USDC, since this claim pays USDe.
+    function redeem(uint256 shares)
+        external
+        onlyARM
+        returns (uint256 sharesClaimed, uint256 assetsExpected, uint256 assetsReceived)
+    {
+        require(shares > 0, "Adapter: zero shares");
 
-    function _claimUnstake(Request storage request) internal {
-        address unstaker = request.unstaker;
-        require(unstaker != address(0), "Adapter: no cooldown");
-        request.unstaker = address(0);
-        uint256 beforeBalance = usde.balanceOf(address(this));
-        EthenaUnstaker(unstaker).claimUnstake();
-        require(usde.balanceOf(address(this)) - beforeBalance == request.usdeAmount, "Adapter: unstake mismatch");
+        uint256 cursor = nextPendingIndex;
+        uint256 amount;
+        while (cursor < totalRequests && sharesClaimed < shares) {
+            Request memory request = requests[cursor];
+            require(sharesClaimed + request.shares <= shares, "Adapter: invalid redeem amount");
+
+            sharesClaimed += request.shares;
+            assetsExpected += request.assetsExpected;
+            delete requests[cursor++];
+
+            // A cooldown pays the USDe fixed at request, including dust below 1e12 wei.
+            uint256 balance = usde.balanceOf(address(this));
+            EthenaUnstaker(request.unstaker).claimUnstake();
+            uint256 usdeAmount = usde.balanceOf(address(this)) - balance;
+            require(usdeAmount / USDE_SCALE == request.assetsExpected, "Adapter: unstake mismatch");
+
+            amount += usdeAmount;
+        }
+        require(sharesClaimed == shares, "Adapter: redeem exceeds claimable");
+
+        nextPendingIndex = cursor;
+        usde.safeTransfer(arm, amount);
+
+        return (sharesClaimed, assetsExpected, 0);
     }
 }

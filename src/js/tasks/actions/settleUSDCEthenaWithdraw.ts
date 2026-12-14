@@ -10,7 +10,7 @@ const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 action({
   name: "settleUSDCEthenaWithdraw",
   description:
-    "Claim matured sUSDe cooldowns and authorize/submit Ethena RFQs for the USDC ARM",
+    "Settle USDe RFQs and claim ready Ethena withdrawals in FIFO order",
   chains: [1],
   params: (t) =>
     t
@@ -22,7 +22,7 @@ action({
       )
       .addOptionalParam(
         "maxRequests",
-        "Maximum settlement attempts per adapter, excluding executed requests.",
+        "Per adapter, cap settlement attempts and claims of already executed requests separately.",
         20,
         types.int,
       )
@@ -37,6 +37,12 @@ action({
         "Blocks to search when recovering an existing RFQ authorization.",
         10_000,
         types.int,
+      )
+      .addOptionalParam(
+        "unwindBelow",
+        "Unwind a USDe FIFO head below this size when its quote is below the floor (USDe units). 0 disables.",
+        "5000",
+        types.string,
       ),
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
@@ -55,6 +61,7 @@ action({
         maxRequests: args.maxRequests,
         orderTtl: args.orderTtl,
         lookbackBlocks: args.lookbackBlocks,
+        unwindBelow: args.unwindBelow,
       },
     });
   },

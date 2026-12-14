@@ -38,7 +38,9 @@ contract MockStakedUSDe is ERC20 {
 
     function redeem(uint256 shares, address receiver, address owner) external returns (uint256 assets) {
         require(cooldownDuration == 0, "MockSUSDe: cooldown on");
-        require(owner == msg.sender, "MockSUSDe: only owner");
+        if (owner != msg.sender && allowance[owner][msg.sender] != type(uint256).max) {
+            allowance[owner][msg.sender] -= shares;
+        }
         assets = convertToAssets(shares);
         _burn(owner, shares);
         usde.transfer(receiver, assets);

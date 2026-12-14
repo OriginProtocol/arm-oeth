@@ -2,7 +2,6 @@ import { ethers } from "ethers";
 import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
-import { DEFAULT_ETHENA_GAS_TOLERANCE } from "../ethenaUSDCQueue";
 import {
   DEFAULT_USDC_WITHDRAW_BASES,
   requestUSDCWithdrawals,
@@ -37,9 +36,9 @@ action({
         types.float,
       )
       .addOptionalParam(
-        "tolerance",
-        "Minimum change in estimated Ethena relayer gas cost before updating the adapter, in USDC.",
-        DEFAULT_ETHENA_GAS_TOLERANCE,
+        "usdeMinAmount",
+        "Minimum USDe request. Smaller requests cannot absorb Ethena's fixed redeem cost (USDe units).",
+        "5000",
         types.string,
       ),
   run: async ({ signer, log, args }) => {
@@ -56,7 +55,7 @@ action({
         armName: "USDC",
         minAmount: args.minAmount,
         thresholdAmount: args.thresholdAmount,
-        tolerance: args.tolerance,
+        usdeMinAmount: args.usdeMinAmount,
       },
     });
   },
