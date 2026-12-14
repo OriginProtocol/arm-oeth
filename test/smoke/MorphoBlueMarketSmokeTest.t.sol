@@ -93,7 +93,7 @@ contract Fork_MorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
         assertApproxEqAbs(arm.totalAssets(), assetsBefore, 2, "allocation valuation");
 
         // Compare the wrapper's projection against actual Morpho accrual on mainnet code.
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         uint256 projected = market.convertToAssets(shares);
         market.accrueInterest();
         assertEq(market.convertToAssets(shares), projected, "pending interest projection");
