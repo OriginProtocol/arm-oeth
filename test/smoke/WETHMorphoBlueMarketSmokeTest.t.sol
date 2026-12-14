@@ -88,7 +88,7 @@ contract Fork_WETHMorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
             assertEq(market.asset(), Mainnet.WETH, string.concat(name, ": asset"));
             assertEq(address(market.morpho()), Mainnet.MORPHO_BLUE, string.concat(name, ": morpho"));
             assertEq(MorphoMarketId.unwrap(market.marketId()), expectedIds[i], string.concat(name, ": market ID"));
-            assertEq(market.harvester(), Mainnet.BUYBACK_OPERATOR, string.concat(name, ": harvester"));
+            assertEq(market.harvester(), Mainnet.MULTISIG_2_OF_8, string.concat(name, ": harvester"));
             assertEq(
                 address(market.merkleDistributor()),
                 Mainnet.MERKLE_DISTRIBUTOR,

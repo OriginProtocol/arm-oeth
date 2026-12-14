@@ -26,7 +26,8 @@ contract $048_DeployWETHMorphoBlueMarketsScript is AbstractDeployScript("048_Dep
     bool public constant override skip = false;
 
     address internal constant OWNER = Mainnet.TIMELOCK;
-    address internal constant HARVESTER = Mainnet.BUYBACK_OPERATOR;
+    /// @dev Same harvester as the WETH ARM MetaMorpho wrapper (MORPHO_MARKET_WETH_ARM), so rewards keep flowing to the 2/8.
+    address internal constant HARVESTER = Mainnet.MULTISIG_2_OF_8;
 
     address internal constant ADAPTIVE_CURVE_IRM = 0x870aC11D48B15DB9a138Cf899d20F13F79Ba00BC;
     /// @dev 0.965e18 = 96.5% LLTV

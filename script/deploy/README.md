@@ -240,8 +240,8 @@ addresses from `build/deployments-1.json` (the entries without the `_IMPL` suffi
 | `WETH_ARM_MORPHO_BLUE_WSTETH_945` | wstETH | 94.5% (`0.945e18`) | `0xd0e50cdac92fe2172043f5e0c36532c6369d24947e40968f34a5e8819ca9ec5d` |
 | `WETH_ARM_MORPHO_BLUE_WEETH_945` | weETH | 94.5% (`0.945e18`) | `0x37e7484d642d90f14451f1910ba4b7b8e4c3ccdd0ec28f8b2bdb35479e472ba7` |
 
-All three lend WETH and use the Adaptive Curve IRM. The wrappers' harvester is `BUYBACK_OPERATOR`
-and their Merkle distributor is `MERKLE_DISTRIBUTOR`.
+All three lend WETH and use the Adaptive Curve IRM. The wrappers' harvester is the 2/8 multisig,
+like the existing WETH ARM MetaMorpho wrapper, and their Merkle distributor is `MERKLE_DISTRIBUTOR`.
 
 Submit the proposal exactly as printed. Until `make update-deployments` records its execution, fork
 runs replay it by proposal ID and stop once it is executed on-chain. If different calldata or a
