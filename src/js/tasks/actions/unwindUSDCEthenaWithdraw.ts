@@ -6,6 +6,8 @@ import { mainnet } from "../../utils/addresses";
 import { logTxDetails } from "../../utils/txLogger";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
+const UNWIND_CLAIM_FLAG = 1n << 255n;
+
 action({
   name: "unwindUSDCEthenaWithdraw",
   description:
@@ -24,36 +26,17 @@ action({
         "Expected FIFO head request ID",
         undefined,
         types.string,
-      )
-      .addParam(
-        "orderHash",
-        "Expected order hash, or the zero hash for an unauthorized request",
-        undefined,
-        types.string,
       ),
   run: async ({ signer, args }) => {
     if (args.base.toUpperCase() !== "USDE")
       throw new Error("--base must be USDE. sUSDe requests settle in USDC.");
-    if (!ethers.isHexString(args.orderHash, 32))
-      throw new Error("--order-hash must be a 32-byte hash");
 
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
-    const { adapter: adapterAddress } = await arm.baseAssetConfigs(
-      mainnet.USDe,
-    );
-    if (adapterAddress === ethers.ZeroAddress)
-      throw new Error("USDE is not registered on the USDC ARM");
-    const adapter = new ethers.Contract(
-      adapterAddress,
-      [
-        "function encodeUnwindClaim(uint256 expectedRequestId, bytes32 expectedOrderHash) view returns (uint256)",
-      ],
-      signer,
-    );
-    const command = await adapter.encodeUnwindClaim(
-      ethers.getUint(args.requestId),
-      args.orderHash,
-    );
+    const requestId = ethers.getUint(args.requestId);
+    if (requestId >= UNWIND_CLAIM_FLAG)
+      throw new Error("--request-id is out of range");
+    // The adapter reads the top bit of the shares argument as "unwind this FIFO head".
+    const command = UNWIND_CLAIM_FLAG | requestId;
     const tx = await arm.claimBaseAssetRedeem(mainnet.USDe, command);
     await logTxDetails(tx, "unwindUSDCEthenaWithdraw");
   },

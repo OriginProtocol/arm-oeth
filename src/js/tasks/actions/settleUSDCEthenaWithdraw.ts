@@ -9,7 +9,8 @@ const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "settleUSDCEthenaWithdraw",
-  description: "Settle and claim USDC ARM Ethena redemptions in FIFO order",
+  description:
+    "Settle USDe RFQs and claim ready Ethena withdrawals in FIFO order",
   chains: [1],
   params: (t) =>
     t
@@ -36,6 +37,12 @@ action({
         "Blocks to search when recovering an existing RFQ authorization.",
         10_000,
         types.int,
+      )
+      .addOptionalParam(
+        "unwindBelow",
+        "Unwind a USDe FIFO head below this size when its quote is below the floor (USDe units). 0 disables.",
+        "5000",
+        types.string,
       ),
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
@@ -54,6 +61,7 @@ action({
         maxRequests: args.maxRequests,
         orderTtl: args.orderTtl,
         lookbackBlocks: args.lookbackBlocks,
+        unwindBelow: args.unwindBelow,
       },
     });
   },
