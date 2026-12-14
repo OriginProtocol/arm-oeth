@@ -68,8 +68,11 @@ defaults to `5` for Lido, Ethena, USDC, and WETH, and `500` for OETH.
 
 The following Ethereum actions accept `--max-gas-price` in whole gwei. The
 ceiling applies to the initial transaction and Talos nonce-queue replacements.
-The runner's Ethereum cap takes precedence when it is lower. If the estimated
-price exceeds the ceiling before submission, the action logs the skip.
+The runner's Ethereum cap (`NONCE_QUEUE_MAX_GAS_PRICE_GWEI_CHAIN_1`) takes
+precedence when it is lower. Use whole gwei for the runner cap. An unset value or
+`0` leaves the action cap in effect, and fractional or invalid values fail the
+action before submission. If the estimated price exceeds the ceiling before
+submission, the action logs the skip.
 
 | Actions | Default (gwei) |
 | --- | ---: |

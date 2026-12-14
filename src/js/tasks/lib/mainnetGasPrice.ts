@@ -16,11 +16,15 @@ export async function withMainnetGasPriceLimit(
   }
 
   const originalCap = process.env[GAS_CAP_ENV];
-  const runnerCap = Number(originalCap);
+  const runnerCap = originalCap ? Number(originalCap) : 0;
+  if (!Number.isSafeInteger(runnerCap) || runnerCap < 0) {
+    throw new Error(
+      `${GAS_CAP_ENV} must be a non-negative whole number in gwei`,
+    );
+  }
+
   const capGwei =
-    Number.isInteger(runnerCap) && runnerCap > 0
-      ? Math.min(maxGasPrice, runnerCap)
-      : maxGasPrice;
+    runnerCap === 0 ? maxGasPrice : Math.min(maxGasPrice, runnerCap);
   const cap = parseUnits(String(capGwei), "gwei");
   const provider = signer.provider!;
 

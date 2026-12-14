@@ -74,6 +74,17 @@ test("caps initial gas fees and respects the lower runner cap for replacements",
   assert.equal(process.env[CAP_ENV], "5");
 });
 
+test("rejects a fractional runner gas cap before submission", async (t) => {
+  const { handler, sent } = fixture(t, { runnerCap: "2.5", queued: true });
+
+  await assert.rejects(handler({}), {
+    message: `${CAP_ENV} must be a non-negative whole number in gwei`,
+  });
+
+  assert.deepEqual(sent, []);
+  assert.equal(process.env[CAP_ENV], "2.5");
+});
+
 test("skips submission when the current fees exceed the cap", async (t) => {
   const { handler, sent, setBaseFee } = fixture(t, {
     queued: true,
