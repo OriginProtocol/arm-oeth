@@ -12,6 +12,8 @@ const log = require("../utils/logger")("task:rewards");
 const legacyMarketDeployments = {
   Lido: "MORPHO_MARKET_MEVCAPITAL",
 };
+// ARMs with direct Morpho Blue wrappers (MorphoBlueMarket): collectRewards(address[]) on a wrapper of that ARM.
+const morphoBlueArms = ["USDC", "WETH"];
 
 async function claimMerklRewards(marketVaultAddress, signer) {
   const result = await getMerklRewards({
@@ -49,9 +51,9 @@ async function collectMorphoRewards({
   let args = [];
   let expectedArm;
 
-  if (armName === "USDC") {
+  if (morphoBlueArms.includes(armName)) {
     if (!tokens?.trim()) {
-      throw new Error("--tokens is required for the USDC ARM");
+      throw new Error(`--tokens is required for the ${armName} ARM`);
     }
     const rewardTokens = tokens.split(",").map((address) => {
       const token = address.trim();
@@ -62,11 +64,11 @@ async function collectMorphoRewards({
       return normalized;
     });
 
-    const usdcArm = await resolveArmContract(armName);
+    const armContract = await resolveArmContract(armName);
     if (marketOverride === undefined) {
-      marketAddress = await usdcArm.activeMarket();
+      marketAddress = await armContract.activeMarket();
       if (marketAddress === ZeroAddress) {
-        throw new Error("The USDC ARM has no active lending market");
+        throw new Error(`The ${armName} ARM has no active lending market`);
       }
     } else {
       const address = marketOverride.trim();
@@ -77,9 +79,10 @@ async function collectMorphoRewards({
     }
 
     // Validate both the active market and overrides for inactive wrappers.
-    expectedArm = getAddress(await usdcArm.getAddress());
+    expectedArm = getAddress(await armContract.getAddress());
     marketAbi = [
       "function arm() view returns (address)",
+      "function marketId() view returns (bytes32)",
       "function collectRewards(address[] tokens) returns (uint256[] amounts)",
     ];
     args = [rewardTokens];
@@ -88,10 +91,10 @@ async function collectMorphoRewards({
       throw new Error(`Unsupported ARM for collectRewards: "${arm}"`);
     }
     if (tokens !== undefined) {
-      throw new Error("--tokens is only supported for the USDC ARM");
+      throw new Error("--tokens is only supported for the USDC and WETH ARMs");
     }
     if (marketOverride !== undefined) {
-      throw new Error("--market is only supported for the USDC ARM");
+      throw new Error("--market is only supported for the USDC and WETH ARMs");
     }
     marketAddress = await parseDeployedAddress(
       legacyMarketDeployments[armName],
@@ -105,13 +108,22 @@ async function collectMorphoRewards({
       marketArm = getAddress(await market.arm());
     } catch (error) {
       throw new Error(
-        `Could not read arm() on USDC market ${marketAddress}. Pass --market <wrapper-address> to select a USDC Morpho Blue wrapper.`,
+        `Could not read arm() on ${armName} market ${marketAddress}. Pass --market <wrapper-address> to select a ${armName} Morpho Blue wrapper.`,
         { cause: error },
       );
     }
     if (marketArm !== expectedArm) {
       throw new Error(
-        `Market ${marketAddress} does not belong to the USDC ARM`,
+        `Market ${marketAddress} does not belong to the ${armName} ARM`,
+      );
+    }
+    // A MetaMorpho wrapper also has arm(), but its collectRewards() takes no arguments.
+    try {
+      await market.marketId();
+    } catch (error) {
+      throw new Error(
+        `Market ${marketAddress} is not a ${armName} Morpho Blue wrapper. Pass --market <wrapper-address> to select one.`,
+        { cause: error },
       );
     }
   }
