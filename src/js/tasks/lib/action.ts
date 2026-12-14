@@ -127,17 +127,6 @@ function makeLog(name: string): Logger {
   };
 }
 
-function findGasPriceSkip(error: unknown): GasPriceLimitExceeded | undefined {
-  if (error instanceof GasPriceLimitExceeded) return error;
-  if (error instanceof AggregateError && error.errors.length > 0) {
-    const skips = error.errors.map(findGasPriceSkip);
-    if (skips.every(Boolean)) return skips[0];
-  }
-  if (error instanceof Error && error.cause instanceof GasPriceLimitExceeded) {
-    return error.cause;
-  }
-}
-
 function resolveMaxGasPrice(
   limit: ActionConfig["maxGasPrice"],
   args: Record<string, any>,
@@ -192,9 +181,8 @@ export function createActionHandler(
       }
       log.info(`Completed in ${((Date.now() - startTime) / 1000).toFixed(1)}s`);
     } catch (err: any) {
-      const skip = findGasPriceSkip(err);
-      if (skip) {
-        log.info(skip.message);
+      if (err instanceof GasPriceLimitExceeded) {
+        log.info(err.message);
         return;
       }
       log.error(`${err?.name ?? "Error"}: ${err?.message ?? String(err)}`);

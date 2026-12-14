@@ -4,7 +4,6 @@ const { parseUnits } = require("ethers");
 require("hardhat");
 
 const { createActionHandler } = require("../../src/js/tasks/lib/action");
-const { runForBases } = require("../../src/js/utils/priceActionUtils");
 
 const CAP_ENV = "NONCE_QUEUE_MAX_GAS_PRICE_GWEI_CHAIN_1";
 const gwei = (amount) => parseUnits(String(amount), "gwei");
@@ -19,7 +18,7 @@ function setEnv(t, key, value) {
   });
 }
 
-function fixture(t, { limit = 5, run, runnerCap, queued } = {}) {
+function fixture(t, { limit = 5, runnerCap, queued } = {}) {
   setEnv(t, CAP_ENV, runnerCap);
   setEnv(t, "NONCE_QUEUE_MAX_PRIORITY_FEE_GWEI_CHAIN_1", undefined);
   setEnv(t, "DATABASE_URL", queued ? "test" : undefined);
@@ -41,7 +40,7 @@ function fixture(t, { limit = 5, run, runnerCap, queued } = {}) {
       name: "testMainnetGasPrice",
       chains: [1],
       maxGasPrice: limit,
-      run: run ?? (({ signer }) => signer.sendTransaction(tx)),
+      run: ({ signer }) => signer.sendTransaction(tx),
     },
     { getSigner: async () => signer },
   );
@@ -86,17 +85,7 @@ test("rejects a fractional runner gas cap before submission", async (t) => {
 });
 
 test("skips submission when the current fees exceed the cap", async (t) => {
-  const { handler, sent, setBaseFee } = fixture(t, {
-    queued: true,
-    run: ({ signer }) =>
-      runForBases({
-        bases: ["PYUSD", "USDG"],
-        options: { armName: "USDC" },
-        actionName: "Request withdrawal",
-        fn: () => signer.sendTransaction({}),
-        continueOnError: true,
-      }),
-  });
+  const { handler, sent, setBaseFee } = fixture(t, { queued: true });
   setBaseFee(5);
 
   await handler({});
