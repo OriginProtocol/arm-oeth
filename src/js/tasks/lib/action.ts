@@ -4,7 +4,6 @@ import { subtask, task, types } from "hardhat/config";
 import type { ConfigurableTaskDefinition } from "hardhat/types";
 
 import { getSigner as defaultGetSigner } from "../../utils/signers";
-import { normalizeArmName } from "../../utils/armNames";
 import {
   GasPriceLimitExceeded,
   withMainnetGasPriceLimit,
@@ -134,7 +133,13 @@ function resolveMaxGasPrice(
   if (limit === undefined) return;
   if (args.maxGasPrice !== undefined) return args.maxGasPrice;
   if (typeof limit === "number") return limit;
-  if (normalizeArmName(args.arm) === limit.arm) return limit.gwei;
+  const { arm } = args;
+  if (
+    typeof arm === "string" &&
+    arm.toLowerCase() === limit.arm.toLowerCase()
+  ) {
+    return limit.gwei;
+  }
 }
 
 export function createActionHandler(

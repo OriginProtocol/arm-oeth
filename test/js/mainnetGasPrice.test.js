@@ -4,6 +4,8 @@ const { parseUnits } = require("ethers");
 require("hardhat");
 
 const { createActionHandler } = require("../../src/js/tasks/lib/action");
+const { resolveMainnetARM } = require("../../src/js/tasks/lib/arm");
+const { mainnet } = require("../../src/js/utils/addresses");
 
 const CAP_ENV = "NONCE_QUEUE_MAX_GAS_PRICE_GWEI_CHAIN_1";
 const gwei = (amount) => parseUnits(String(amount), "gwei");
@@ -18,7 +20,7 @@ function setEnv(t, key, value) {
   });
 }
 
-function fixture(t, { limit = 5, runnerCap, queued } = {}) {
+function fixture(t, { limit = 5, runnerCap, queued, run } = {}) {
   setEnv(t, CAP_ENV, runnerCap);
   setEnv(t, "NONCE_QUEUE_MAX_PRIORITY_FEE_GWEI_CHAIN_1", undefined);
   setEnv(t, "DATABASE_URL", queued ? "test" : undefined);
@@ -40,7 +42,7 @@ function fixture(t, { limit = 5, runnerCap, queued } = {}) {
       name: "testMainnetGasPrice",
       chains: [1],
       maxGasPrice: limit,
-      run: ({ signer }) => signer.sendTransaction(tx),
+      run: run ?? (({ signer }) => signer.sendTransaction(tx)),
     },
     { getSigner: async () => signer },
   );
@@ -94,15 +96,29 @@ test("skips submission when the current fees exceed the cap", async (t) => {
   assert.equal(process.env[CAP_ENV], undefined);
 });
 
-test("applies an ARM-specific default and accepts an explicit override for another ARM", async (t) => {
-  const { handler, sent } = fixture(t, { limit: { gwei: 5, arm: "Ethena" } });
+for (const limit of [
+  { gwei: 50, arm: "Ethena" },
+  { gwei: 30, arm: "USDC" },
+]) {
+  test(`applies the ${limit.arm} default and supports the legacy EtherFi proxy`, async (t) => {
+    const { handler, sent, setBaseFee } = fixture(t, {
+      limit,
+      run: async ({ signer, args }) => {
+        const arm = resolveMainnetARM({ arm: args.arm, signer });
+        await signer.sendTransaction({ to: await arm.contract.getAddress() });
+      },
+    });
+    setBaseFee(27);
 
-  await handler({ arm: "lido" });
-  await handler({ arm: "ETHENA" });
-  await handler({ arm: "lido", maxGasPrice: 6 });
+    await handler({ arm: "etherfi" });
+    await handler({ arm: limit.arm.toLowerCase() });
+    await handler({ arm: "EtherFi", maxGasPrice: 28 });
 
-  assert.deepEqual(
-    sent.map(({ tx }) => tx.maxFeePerGas),
-    [undefined, gwei(5), gwei(6)],
-  );
-});
+    assert.equal(sent[0].tx.to, mainnet.etherfiARM);
+    assert.equal(sent[2].tx.to, mainnet.etherfiARM);
+    assert.deepEqual(
+      sent.map(({ tx }) => tx.maxFeePerGas),
+      [undefined, gwei(limit.gwei), gwei(28)],
+    );
+  });
+}

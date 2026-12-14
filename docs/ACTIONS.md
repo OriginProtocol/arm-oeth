@@ -153,4 +153,5 @@ command before each run (see notes in `seed_schedules.sql`).
 | `setLiquidityProviderCapsAction` | Set liquidity-provider caps (`--arm`, `--accounts`, `--cap`)                         |
 | `setTotalAssetsCapAction`        | Set the total-assets cap (`--arm`, `--cap`)                                          |
 
-The shared `pause` command also accepts `--arm etherfi` for the retired standalone proxy.
+The shared `pause`, `setARMBufferAction`, and `setLiquidityProviderCapsAction`
+commands also accept `--arm etherfi` for the retired standalone proxy.
