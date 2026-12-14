@@ -9,6 +9,7 @@ const armAbi = require("../../../abis/OriginARM.json");
 
 action({
   name: "setPricesOETH",
+  talosOnly: true,
   description: "Set prices for OETH ARM",
   chains: [1],
   // Price points are operator-overridable from the scheduled command in

@@ -23,6 +23,16 @@ const ETHERFI_WITHDRAWAL_NFT_ABI = [
   "function getRequest(uint256 requestId) view returns (tuple(uint96 amountOfEEth, uint96 shareOfEEth, bool isValid, uint32 feeGwei))",
 ];
 
+const resolveEtherFiBase = async (options) => {
+  const baseContext = await resolveArmBase(options);
+  if (baseContext.version === "legacy") {
+    throw new Error(
+      `EtherFi withdrawals require a configured ${baseContext.baseSymbol} adapter on the ${baseContext.armName} ARM`,
+    );
+  }
+  return baseContext;
+};
+
 const splitEtherFiWithdrawAmount = (
   withdrawAmount,
   maxAmount = MAX_EETH_WITHDRAW_AMOUNT,
@@ -41,7 +51,7 @@ const splitEtherFiWithdrawAmount = (
 };
 
 const maxEtherFiWithdrawShares = async (baseContext, signer) => {
-  if (baseContext.version === "legacy" || baseContext.baseSymbol !== "WEETH") {
+  if (baseContext.baseSymbol !== "WEETH") {
     return MAX_EETH_WITHDRAW_AMOUNT;
   }
 
@@ -51,7 +61,7 @@ const maxEtherFiWithdrawShares = async (baseContext, signer) => {
 
 const requestEtherFiWithdrawals = async (options) => {
   const { signer, amount } = options;
-  const baseContext = await resolveArmBase(options);
+  const baseContext = await resolveEtherFiBase(options);
   const { baseSymbol } = baseContext;
 
   const withdrawAmount = amount
@@ -78,7 +88,7 @@ const requestEtherFiWithdrawals = async (options) => {
 
 const claimEtherFiWithdrawals = async (options) => {
   const { signer } = options;
-  const baseContext = await resolveArmBase(options);
+  const baseContext = await resolveEtherFiBase(options);
 
   const selectedRequestIds = parseRequestIds(options);
   const requestIds = selectedRequestIds
@@ -86,23 +96,6 @@ const claimEtherFiWithdrawals = async (options) => {
       selectedRequestIds
     : // Get the outstanding EtherFi withdrawal requests for the ARM
       await claimableEtherFiRequests(signer);
-
-  if (baseContext.version === "legacy") {
-    if (requestIds.length > 0) {
-      log(
-        `About to claim ${requestIds.length} withdrawal requests with\nids: ${requestIds}`,
-      );
-      const tx = await claimBaseAssetWithdrawal({
-        baseContext,
-        signer,
-        requestIds,
-      });
-      await logTxDetails(tx, "claim EtherFi withdraws");
-    } else {
-      log("No EtherFi withdrawal requests to claim");
-    }
-    return;
-  }
 
   const adapter = await adapterContract(baseContext.config.adapter, signer);
   let shares = 0n;

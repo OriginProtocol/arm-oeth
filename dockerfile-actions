@@ -56,6 +56,9 @@ RUN --mount=type=secret,id=talos_package_token,env=TALOS_PACKAGE_TOKEN,required=
 # Copy the rest of the workspace.
 COPY . .
 
+# Register Talos-only tasks for the catalog and scheduled commands.
+ENV TALOS_RUNNER=true
+
 # Dump the hardhat task catalog to /app/actions-catalog.json at build time.
 # Runs under Node (where hardhat works) — the bun parent can't load hardhat
 # itself (keccak native module crashes; bun#18546). The runner reads this

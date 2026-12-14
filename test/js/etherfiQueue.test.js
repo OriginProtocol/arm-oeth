@@ -3,10 +3,13 @@ const { Request, Response } = require("node-fetch");
 const { createApolloClient } = require("../../src/js/utils/apollo");
 
 const { AbiCoder, Contract, id, parseUnits } = require("ethers");
+const { mainnet } = require("../../src/js/utils/addresses");
 
 const {
+  claimEtherFiWithdrawals,
   queryEtherFiWithdrawalRequests,
   etherFiRequestStatuses,
+  requestEtherFiWithdrawals,
   selectClaimableEtherFiRequests,
   splitEtherFiWithdrawAmount,
 } = require("../../src/js/tasks/etherfiQueue");
@@ -16,6 +19,41 @@ const coder = AbiCoder.defaultAbiCoder();
 const selector = (signature) => id(signature).slice(0, 10);
 
 const run = async () => {
+  // A failed WETH ARM config read must stop before attempting a withdrawal.
+  {
+    const legacyReads = new Map([
+      [selector("baseAsset()"), coder.encode(["address"], [mainnet.eETH])],
+      [selector("liquidityAsset()"), coder.encode(["address"], [mainnet.WETH])],
+      ...["traderate0()", "traderate1()", "crossPrice()"].map((signature) => [
+        selector(signature),
+        coder.encode(["uint256"], [parseUnits("1", 36)]),
+      ]),
+    ]);
+    const arm = {
+      getAddress: async () => mainnet.wethARM,
+      liquidityAsset: async () => mainnet.WETH,
+      baseAssetConfigs: async () => {
+        throw new Error("Config read failed");
+      },
+      runner: {
+        call: async ({ data }) => {
+          assert.ok(legacyReads.has(data), `unexpected call ${data}`);
+          return legacyReads.get(data);
+        },
+      },
+    };
+    const options = { arm, armName: "WETH", base: "EETH" };
+    const expectedError = /require a configured EETH adapter on the WETH ARM/;
+    await assert.rejects(
+      requestEtherFiWithdrawals({ ...options, amount: 1 }),
+      expectedError,
+    );
+    await assert.rejects(
+      claimEtherFiWithdrawals({ ...options, id: "1" }),
+      expectedError,
+    );
+  }
+
   // Exercise the lookup through Apollo's real HTTP link to verify its error
   // shapes and that a failed query can actually be retried on the same client.
   const lookup = async (responses) => {

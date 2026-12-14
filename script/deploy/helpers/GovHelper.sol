@@ -258,8 +258,8 @@ library GovHelper {
         if (state == IGovernance.ProposalState.Pending) {
             log.info("Waiting for voting period...");
             // Fast-forward past the voting delay
-            vm.roll(block.number + governance.votingDelay() + 1);
-            vm.warp(block.timestamp + 1 minutes);
+            vm.roll(vm.getBlockNumber() + governance.votingDelay() + 1);
+            vm.warp(vm.getBlockTimestamp() + 1 minutes);
 
             state = governance.state(proposalId);
         }
@@ -267,13 +267,15 @@ library GovHelper {
         // ===== Stage 3: Cast Vote =====
         if (state == IGovernance.ProposalState.Active) {
             log.info("Voting on proposal...");
-            // Cast a "For" vote (support = 1) as the governance multisig
-            vm.prank(govMultisig);
-            governance.castVote(proposalId, 1);
+            // Cast a "For" vote (support = 1) as the governance multisig, unless it has already voted on-chain
+            if (!governance.hasVoted(proposalId, govMultisig)) {
+                vm.prank(govMultisig);
+                governance.castVote(proposalId, 1);
+            }
 
             // Fast-forward past the voting period end
             vm.roll(governance.proposalDeadline(proposalId) + 20);
-            vm.warp(block.timestamp + 2 days);
+            vm.warp(vm.getBlockTimestamp() + 2 days);
             log.success("Vote cast");
 
             state = governance.state(proposalId);
@@ -295,11 +297,11 @@ library GovHelper {
             log.info("Executing proposal...");
             // Fast-forward past the timelock delay
             uint256 propEta = governance.proposalEta(proposalId);
-            vm.roll(block.number + 10);
+            vm.roll(vm.getBlockNumber() + 10);
             // Never warp backwards: the timelock eta can already be in the past
             // (e.g. proposal queued on-chain before the fork block), and rewinding
             // time breaks protocols that rely on elapsed time (e.g. Aave interest).
-            if (propEta + 20 > block.timestamp) {
+            if (propEta + 20 > vm.getBlockTimestamp()) {
                 vm.warp(propEta + 20);
             }
 
@@ -365,6 +367,12 @@ interface IGovernance {
     /// @dev Time between proposal creation and voting start.
     /// @return The voting delay in blocks
     function votingDelay() external view returns (uint256);
+
+    /// @notice Returns whether an account has already voted on a proposal.
+    /// @param proposalId The unique identifier of the proposal
+    /// @param account The voter to check
+    /// @return True if the account has cast a vote
+    function hasVoted(uint256 proposalId, address account) external view returns (bool);
 
     /// @notice Casts a vote on a proposal.
     /// @param proposalId The unique identifier of the proposal

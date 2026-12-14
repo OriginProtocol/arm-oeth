@@ -1,8 +1,5 @@
 const ARM_NAME_ALIASES = {
   lido: "Lido",
-  etherfi: "EtherFi",
-  ether_fi: "EtherFi",
-  "ether-fi": "EtherFi",
   ethena: "Ethena",
   oeth: "Oeth",
   origin: "Origin",
@@ -11,8 +8,10 @@ const ARM_NAME_ALIASES = {
   usdc: "USDC",
 };
 
+// The standalone EtherFi ARM is retired and has no compiled artifact.
+const RETIRED_ETHERFI_NAMES = ["etherfi", "ether_fi", "ether-fi"];
+
 const ARM_DEPLOY_NAMES = {
-  EtherFi: "ETHER_FI_ARM",
   Oeth: "OETH_ARM",
   USDC: "USDC_ARM",
   WETH: "WETH_ARM",
@@ -30,6 +29,11 @@ const normalizeArmName = (arm) => {
   const normalized = armName.replace(/\s+/g, "").toLowerCase();
   if (normalized === "usd") {
     throw new Error('Unsupported ARM "usd" (use usdc)');
+  }
+  if (RETIRED_ETHERFI_NAMES.includes(normalized)) {
+    throw new Error(
+      `Unsupported ARM "${armName}" (the standalone EtherFi ARM is retired; use weth for eETH and weETH)`,
+    );
   }
   return ARM_NAME_ALIASES[normalized] ?? armName;
 };

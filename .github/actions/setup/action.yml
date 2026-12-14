@@ -1,32 +1,78 @@
 name: 'Setup Environment'
-description: 'Checkout, install Foundry, and install dependencies with caching'
+description: >-
+  Puts forge, Solar, solc and the Soldeer dependencies in place from a single cache (about 2s).
+  On a cache miss it installs everything, then saves the cache. The caller checks the repository out first.
 
 inputs:
-  install-pnpm:
-    description: 'Whether to install pnpm dependencies'
+  cast:
+    description: "'true' to also install cast. Left out by default: it is a third of the cache and the tests do not call it."
     required: false
     default: 'false'
+
+outputs:
+  cache-hit:
+    description: "'true' when the toolchain and the dependencies came from the cache"
+    value: ${{ steps.cache.outputs.cache-hit }}
 
 runs:
   using: 'composite'
   steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        submodules: recursive
+    # ────────────────────────────────────────────────────────────────────────────
+    # Versions
+    # ────────────────────────────────────────────────────────────────────────────
+    - name: Read toolchain versions
+      id: versions
+      shell: bash
+      env:
+        WITH_CAST: ${{ inputs.cast == 'true' && 'true' || '' }}
+      run: |
+        # The Makefile is the single source for the Foundry, Solar and solc versions.
+        read_var() { sed -nE "s/^$1[[:space:]]*:=[[:space:]]*([^[:space:]#]+).*/\1/p" Makefile; }
+        foundry=$(read_var FOUNDRY)
+        solar=$(read_var SOLAR)
+        solc=$(read_var SOLC)
+        if [ -z "$foundry" ] || [ -z "$solar" ] || [ -z "$solc" ]; then
+          echo "::error::FOUNDRY, SOLAR and SOLC must be set in the Makefile"
+          exit 1
+        fi
+        # The cache only changes with the tool versions or the [dependencies] section of foundry.toml.
+        deps=$(awk '/^\[/ { in_deps = ($0 == "[dependencies]") } in_deps' foundry.toml | sha256sum | cut -c1-16)
+        {
+          echo "foundry=$foundry"
+          echo "key=tools-v1-$RUNNER_OS-$RUNNER_ARCH-foundry-$foundry-${solar/:/-}-solc-$solc-deps-$deps${WITH_CAST:+-cast}"
+        } >> "$GITHUB_OUTPUT"
+        # Later steps compile with `--use "$SOLAR"` or `--use "$SOLC"`.
+        { echo "SOLAR=$solar"; echo "SOLC=$solc"; } >> "$GITHUB_ENV"
+        echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
 
     # ────────────────────────────────────────────────────────────────────────────
-    # Foundry
+    # Warm path: one cache holds forge, both compilers and the dependencies
+    # ────────────────────────────────────────────────────────────────────────────
+    - name: Restore toolchain and dependencies
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.foundry/bin
+          ~/.foundry/versions
+          ~/.foundry/solar
+          ~/.svm
+          dependencies
+        key: ${{ steps.versions.outputs.key }}
+
+    # ────────────────────────────────────────────────────────────────────────────
+    # Cold path: install everything, then save the cache
     # ────────────────────────────────────────────────────────────────────────────
     - name: Install Foundry
       id: install-foundry
+      if: steps.cache.outputs.cache-hit != 'true'
       # Release downloads can fail transiently (for example, HTTP 618).
       # Retry once below while keeping attestation verification enabled.
       continue-on-error: true
-      uses: foundry-rs/foundry-toolchain@v1
+      uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
       with:
-        version: v1.8.1
-        cache: true
+        version: ${{ steps.versions.outputs.foundry }}
+        cache: false
 
     - name: Wait before retrying Foundry installation
       if: steps.install-foundry.outcome == 'failure'
@@ -35,44 +81,44 @@ runs:
 
     - name: Retry Foundry installation
       if: steps.install-foundry.outcome == 'failure'
-      uses: foundry-rs/foundry-toolchain@v1
+      uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
       with:
-        version: v1.8.1
-        cache: true
+        version: ${{ steps.versions.outputs.foundry }}
+        cache: false
+
+    - name: Install dependencies and compilers
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        KEEP: ${{ inputs.cast == 'true' && 'cast' || 'forge' }}
+      run: |
+        forge soldeer install
+        # Compiling only needs the Solidity sources: drop the git history, docs and JS of each dependency.
+        find dependencies -name .git -prune -exec rm -rf {} +
+        find dependencies -type f ! -name '*.sol' -delete
+        find dependencies -type d -empty -delete
+        # Download Solar and solc now, so they are part of the cache. The output goes to a throwaway directory.
+        tmp=$(mktemp -d)
+        forge build --use "$SOLAR" --skip 'test/**' --skip 'script/**' --out "$tmp/solar" --cache-path "$tmp/solar-cache"
+        forge build --use "$SOLC" --skip 'test/**' --skip 'script/**' --out "$tmp/solc" --cache-path "$tmp/solc-cache"
+        rm -rf "$tmp"
+        # Keep forge (and cast when asked for): drop the other binaries of the release (anvil, chisel, foundryup, ...).
+        find "$HOME/.foundry/bin" "$HOME/.foundry/versions" ! -type d ! -name forge ! -name "$KEEP" -delete
+
+    - name: Save toolchain and dependencies
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.foundry/bin
+          ~/.foundry/versions
+          ~/.foundry/solar
+          ~/.svm
+          dependencies
+        key: ${{ steps.versions.outputs.key }}
 
     - name: Show Forge version
       shell: bash
-      run: forge --version
-
-    # ────────────────────────────────────────────────────────────────────────────
-    # Soldeer Dependencies
-    # ────────────────────────────────────────────────────────────────────────────
-    - name: Cache Soldeer dependencies
-      uses: actions/cache@v4
-      with:
-        path: dependencies
-        key: soldeer-${{ hashFiles('soldeer.lock') }}
-        restore-keys: soldeer-
-
-    - name: Install Soldeer dependencies
-      shell: bash
-      run: forge soldeer install
-
-    # ────────────────────────────────────────────────────────────────────────────
-    # pnpm Dependencies (optional)
-    # ────────────────────────────────────────────────────────────────────────────
-    - name: Install pnpm
-      if: inputs.install-pnpm == 'true'
-      uses: pnpm/action-setup@v4
-
-    - name: Setup Node.js
-      if: inputs.install-pnpm == 'true'
-      uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-        cache: 'pnpm'
-
-    - name: Install pnpm dependencies
-      if: inputs.install-pnpm == 'true'
-      shell: bash
-      run: pnpm install --frozen-lockfile
+      run: |
+        echo "Toolchain cache: ${{ steps.cache.outputs.cache-hit == 'true' && 'hit' || 'miss, installed from scratch' }}"
+        forge --version
