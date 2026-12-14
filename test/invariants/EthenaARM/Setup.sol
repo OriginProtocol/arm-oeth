@@ -17,6 +17,9 @@ import {MockERC20} from "@solmate/test/utils/mocks/MockERC20.sol";
 import {MockSUSDE} from "test/invariants/EthenaARM/mocks/MockSUSDE.sol";
 import {MockMorpho} from "test/invariants/EthenaARM/mocks/MockMorpho.sol";
 
+// Helpers
+import {Clock} from "test/invariants/EthenaARM/helpers/Clock.sol";
+
 // Interfaces
 import {IERC20} from "contracts/Interfaces.sol";
 import {IStakedUSDe} from "contracts/Interfaces.sol";
@@ -24,6 +27,9 @@ import {IStakedUSDe} from "contracts/Interfaces.sol";
 /// @notice Shared invariant test contract.
 /// @dev This contract should be used for deploying all contracts and mocks needed for the test.
 abstract contract Setup is Base_Test_ {
+    /// @notice Read the time with `clock.time()`, never `block.timestamp` (see Clock).
+    Clock internal clock = new Clock();
+
     //////////////////////////////////////////////////////
     /// --- SETUP
     //////////////////////////////////////////////////////
@@ -313,9 +319,9 @@ abstract contract Setup is Base_Test_ {
     }
 
     modifier ensureTimeIncrease() {
-        uint256 oldTimestamp = block.timestamp;
+        uint256 oldTimestamp = clock.time();
         _;
-        require(block.timestamp >= oldTimestamp, "TIME_DECREASED");
+        require(clock.time() >= oldTimestamp, "TIME_DECREASED");
     }
 
     modifier ensureExchangeRateIncrease() {

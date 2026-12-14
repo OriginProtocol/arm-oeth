@@ -19,11 +19,15 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          # script/automation/find_gov_prop_execution_timestamp.sh calls cast
+          cast: 'true'
 
       - name: Run governance metadata update
         env:
           MAINNET_URL: ${{ secrets.MAINNET_URL }}
-        run: forge build && forge script script/automation/UpdateGovernanceMetadata.s.sol --fork-url $MAINNET_URL -vvvv
+        # Solar is fine here: the script only reads governance state and rewrites build/deployments-1.json.
+        run: forge build --use solar:0.3.1 && forge script script/automation/UpdateGovernanceMetadata.s.sol --use solar:0.3.1 --fork-url $MAINNET_URL -vvvv
 
       # Open or refresh a PR with the diff instead of pushing direct to
       # the default branch (security/M-010). The action creates branch

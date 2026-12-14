@@ -98,7 +98,7 @@ contract Fork_MorphoBlueMarket_Test is Test {
         vm.prank(MORPHO.owner());
         MORPHO.setFee(params, fee);
 
-        vm.warp(block.timestamp + 30 days);
+        vm.warp(vm.getBlockTimestamp() + 30 days);
         uint256 projectedAssets = wrapper.convertToAssets(suppliedShares);
         uint256 projectedShares = wrapper.convertToShares(USDC_SUPPLIED);
         assertGt(projectedAssets, USDC_SUPPLIED, "projected net interest");
