@@ -210,6 +210,42 @@ async function setARMBuffer({ arm, signer, buffer, execute = true }) {
   await logTxDetails(tx, "setARMBuffer");
 }
 
+async function setActiveMarket({ arm, signer, market }) {
+  if (!ethers.isAddress(market)) {
+    throw new Error(`Invalid market address "${market}"`);
+  }
+  const marketAddress = ethers.getAddress(market);
+
+  // Skip if the market is already the active one
+  const activeMarketAddress = await arm.activeMarket();
+  if (activeMarketAddress === marketAddress) {
+    log(`${marketAddress} is already the active market`);
+    return;
+  }
+
+  // The zero address removes the active market. Any other market must be supported by the ARM
+  if (
+    marketAddress !== ethers.ZeroAddress &&
+    !(await arm.supportedMarkets(marketAddress))
+  ) {
+    throw new Error(`Market ${marketAddress} is not supported by the ARM`);
+  }
+
+  // Add 10% buffer to gas limit
+  let gasLimit = await arm
+    .connect(signer)
+    .setActiveMarket.estimateGas(marketAddress);
+  gasLimit = (gasLimit * 11n) / 10n;
+
+  log(
+    `About to change the active market from ${activeMarketAddress} to ${marketAddress}`,
+  );
+  const tx = await arm.connect(signer).setActiveMarket(marketAddress, {
+    gasLimit,
+  });
+  await logTxDetails(tx, "setActiveMarket");
+}
+
 const CAP_MANAGER_ABI = [
   "function setLiquidityProviderCaps(address[] liquidityProviders, uint256 cap)",
   "function setTotalAssetsCap(uint248 totalAssetsCap)",
@@ -271,6 +307,7 @@ module.exports = {
   allocate,
   collectFees,
   pauseARM,
+  setActiveMarket,
   setARMBuffer,
   setLiquidityProviderCaps,
   setTotalAssetsCap,
