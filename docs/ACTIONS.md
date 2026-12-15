@@ -127,6 +127,7 @@ command before each run (see notes in `seed_schedules.sql`).
 | -------------------------------- | ------------------------------------------------------------------------------------ |
 | `pause`                          | Pause an Ethereum ARM (`--arm lido`, `ethena`, `oeth`, `usdc`, or `weth`)            |
 | `claimRedeem`                    | Claim matured LP redeem requests on behalf of users (`--arm`, `--ids`)               |
+| `setActiveMarketAction`          | Set the active lending market (`--arm`, `--market`)                                  |
 | `setARMBufferAction`             | Set the ARM buffer (`--arm`, `--buffer`)                                             |
 | `setLiquidityProviderCapsAction` | Set liquidity-provider caps (`--arm`, `--accounts`, `--cap`)                         |
 | `setTotalAssetsCapAction`        | Set the total-assets cap (`--arm`, `--cap`)                                          |
