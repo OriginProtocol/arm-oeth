@@ -75,7 +75,7 @@ test("collectRewards accepts an explicit USDC wrapper without reading the active
   assert.deepEqual(collectRewards.mock.calls[0].arguments, [[token]]);
 });
 
-test("collectRewards sends from any signer to a permissionless WETH Morpho Blue wrapper", async (t) => {
+test("collectRewards sends to a WETH Morpho Blue wrapper when the signer is the harvester", async (t) => {
   const collectRewards = sendingCollectRewards(t);
   const { arm, args } = mockMarkets(
     t,
@@ -91,8 +91,8 @@ test("collectRewards sends from any signer to a permissionless WETH Morpho Blue 
   assert.deepEqual(collectRewards.mock.calls[0].arguments, [[token]]);
 });
 
-test("collectRewards gives the harvester Safe calldata instead of sending to a harvester-only wrapper", async (t) => {
-  // A 046 USDC wrapper: collectRewards reverts with OnlyHarvester() for any other caller.
+test("collectRewards gives the harvester Safe calldata instead of sending when the signer is not the harvester", async (t) => {
+  // MorphoBlueMarket.collectRewards reverts with OnlyHarvester() for any caller but the harvester.
   const revert = Object.assign(new Error("execution reverted"), {
     data: "0xbc4583db",
   });

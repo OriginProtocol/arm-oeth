@@ -377,22 +377,10 @@ contract Unit_MorphoBlueMarket_Test is Test {
         assertEq(rewardToken.balanceOf(address(wrapper)), 0);
     }
 
-    function test_AnyCallerCollectsRewardsToArmAndHarvester() external {
-        MockERC20 rewardToken = new MockERC20("Reward", "RWD", 18);
-        usdc.mint(address(wrapper), 100e6);
-        rewardToken.mint(address(wrapper), 2 ether);
-
-        address[] memory tokens = new address[](2);
-        tokens[0] = address(usdc);
-        tokens[1] = address(rewardToken);
-
+    function test_RevertWhen_NonHarvesterCollectsRewards() external {
         vm.prank(attacker);
-        wrapper.collectRewards(tokens);
-
-        assertEq(usdc.balanceOf(address(this)), 100e6, "USDC returned to ARM");
-        assertEq(rewardToken.balanceOf(harvester), 2 ether, "other reward sent to harvester");
-        assertEq(usdc.balanceOf(attacker), 0, "caller receives no USDC");
-        assertEq(rewardToken.balanceOf(attacker), 0, "caller receives no reward");
+        vm.expectRevert(MorphoBlueMarket.OnlyHarvester.selector);
+        wrapper.collectRewards(new address[](0));
     }
 
     function test_RevertWhen_TransferTokensRecipientInvalid() external {
@@ -405,7 +393,7 @@ contract Unit_MorphoBlueMarket_Test is Test {
         _assertMerkleClaimUsesDistributor(distributor);
     }
 
-    function test_SetHarvesterUpdatesRewardRecipient() external {
+    function test_SetHarvesterUpdatesRewardRecipientAndAuthorization() external {
         address newHarvester = makeAddr("new harvester");
         MockERC20 rewardToken = new MockERC20("Reward", "RWD", 18);
         rewardToken.mint(address(wrapper), 2 ether);
@@ -417,6 +405,10 @@ contract Unit_MorphoBlueMarket_Test is Test {
         assertEq(wrapper.harvester(), newHarvester);
 
         vm.prank(harvester);
+        vm.expectRevert(MorphoBlueMarket.OnlyHarvester.selector);
+        wrapper.collectRewards(tokens);
+
+        vm.prank(newHarvester);
         wrapper.collectRewards(tokens);
         assertEq(rewardToken.balanceOf(newHarvester), 2 ether);
         assertEq(rewardToken.balanceOf(harvester), 0);

@@ -101,6 +101,7 @@ contract MorphoBlueMarket is Initializable, Ownable {
     event CollectedRewards(address[] tokens, uint256[] amounts);
 
     error OnlyARM(); // 0x1628bf2a
+    error OnlyHarvester(); // 0xbc4583db
     error InvalidARM(); // 0xc0a9bda4
     error InvalidMarket(); // 0x9db8d5b1
     error InvalidHarvester(); // 0xee486cb6
@@ -296,14 +297,14 @@ contract MorphoBlueMarket is Initializable, Ownable {
     }
 
     /// @notice Transfer the full balance of each specified token from this wrapper.
-    /// @dev Permissionless, so collection can be automated without a Safe module. The caller only
-    ///      chooses which tokens to sweep, never the recipient: the loan asset (USDC for the USDC ARM)
-    ///      is sent to the ARM and every other token to the harvester. Tokens need not originate from
-    ///      an incentive claim, so accidental transfers to the wrapper are swept the same way. The
-    ///      Morpho supply position is not an ERC-20 balance of the wrapper and cannot be moved here.
+    /// @dev Only the configured harvester may call this function.
+    ///      The loan asset (USDC for the USDC ARM) is sent to the ARM; every other token is sent
+    ///      to the harvester. Tokens need not originate from an incentive claim: the harvester can
+    ///      collect any non-loan-asset tokens held by the wrapper, including accidental transfers.
     /// @param tokens The tokens whose complete balances should be transferred.
     /// @return amounts The amount of each corresponding token transferred.
     function collectRewards(address[] calldata tokens) external returns (uint256[] memory amounts) {
+        if (msg.sender != harvester) revert OnlyHarvester();
         amounts = new uint256[](tokens.length);
         for (uint256 i; i < tokens.length; ++i) {
             IERC20 token = IERC20(tokens[i]);
@@ -313,7 +314,7 @@ contract MorphoBlueMarket is Initializable, Ownable {
         emit CollectedRewards(tokens, amounts);
     }
 
-    /// @notice Set the account receiving the reward tokens collected from this wrapper.
+    /// @notice Set the account authorized to collect tokens held by this wrapper.
     /// @dev Callable only by the proxy owner. The zero address is rejected.
     ///      collectRewards sends the loan asset (USDC for the USDC ARM) to the ARM and every other
     ///      token to the harvester, including tokens accidentally transferred to the wrapper.

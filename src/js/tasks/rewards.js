@@ -25,7 +25,6 @@ const morphoBlueMarketAbi = [
   "function marketId() view returns (bytes32)",
   "function harvester() view returns (address)",
   "function collectRewards(address[] tokens) returns (uint256[] amounts)",
-  // Only the USDC wrappers deployed in 046 restrict collectRewards to the harvester.
   "error OnlyHarvester()",
 ];
 const onlyHarvesterSelector = "0xbc4583db";
@@ -145,8 +144,9 @@ async function collectMorphoRewards({
         { cause: error },
       );
     }
-    // The 046 USDC wrappers only accept the harvester, a Safe, as caller. Don't send a
-    // transaction that would revert: give the calldata to submit from the harvester instead.
+    // collectRewards only accepts the harvester, a Safe for both ARMs (Buyback operator for USDC,
+    // 2/8 for WETH). Don't send a transaction that would revert: give the calldata to submit
+    // from the harvester instead.
     try {
       await market.collectRewards.staticCall(...args);
     } catch (error) {

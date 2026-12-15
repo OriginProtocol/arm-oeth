@@ -243,11 +243,9 @@ addresses from `build/deployments-1.json` (the entries without the `_IMPL` suffi
 All three lend WETH and use the Adaptive Curve IRM. The wrappers' harvester is the 2/8 multisig,
 like the existing WETH ARM MetaMorpho wrapper, and their Merkle distributor is `MERKLE_DISTRIBUTOR`.
 
-Unlike the 046 USDC wrappers, these use a `MorphoBlueMarket` whose `collectRewards(address[])` is
-permissionless, so Talos or any account can collect without a Safe module. The caller only picks the
-tokens: WETH always goes to the ARM and every other token to the harvester. The 046 USDC wrappers keep
-a harvester-only `collectRewards`: for them, `collectRewards --arm USDC` sends nothing and prints the
-transaction to submit from the harvester Safe.
+`collectRewards(address[])` only accepts the harvester as caller, so for these wrappers the 2/8 submits
+it. When the signer is not the harvester, `collectRewards --arm WETH` (or `--arm USDC`) sends nothing
+and prints the transaction to submit from the harvester Safe.
 
 Submit the proposal exactly as printed. Until `make update-deployments` records its execution, fork
 runs replay it by proposal ID and stop once it is executed on-chain. If different calldata or a
