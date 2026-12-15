@@ -52,6 +52,8 @@ INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, not
 ('arm-oeth', 'mainnet_set_prices_ethena',            'cd /app && pnpm hardhat setPricesEthena --network mainnet',                 '4 * * * *',             'UTC', false, NULL),
 ('arm-oeth', 'mainnet_set_prices_usdc_pyusd',        'cd /app && pnpm hardhat setPricesUSDCPYUSD --network mainnet',              '6 * * * *',             'UTC', false, NULL),
 ('arm-oeth', 'mainnet_set_prices_usdc_usdg',         'cd /app && pnpm hardhat setPricesUSDCUSDG --network mainnet',               '6 * * * *',             'UTC', false, NULL),
+('arm-oeth', 'mainnet_set_prices_usdc_usde',         'cd /app && pnpm hardhat setPricesUSDCUSDE --network mainnet',               '6 * * * *',             'UTC', false, NULL),
+('arm-oeth', 'mainnet_set_prices_usdc_susde',        'cd /app && pnpm hardhat setPricesUSDCSUSDE --network mainnet',              '6 * * * *',             'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_weth_lido_withdraw',   'cd /app && pnpm hardhat autoRequestWETHLidoWithdraw --network mainnet',    '29,58 12-23,0-8 * * *', 'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_claim_weth_lido_withdraw',     'cd /app && pnpm hardhat autoClaimWETHLidoWithdraw --network mainnet',      '32 0,12 * * *',         'UTC', false, NULL),
 ('arm-oeth', 'mainnet_auto_request_weth_etherfi_withdraw','cd /app && pnpm hardhat autoRequestWETHEtherFiWithdraw --network mainnet', '10,40 * * * *',         'UTC', false, NULL),
@@ -70,6 +72,10 @@ INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, not
 -- placeholders. For ids, use a comma-separated list, eg --ids 12,13,14.
 -- cron_expr is a placeholder that never fires while disabled.
 ('arm-oeth', 'mainnet_claim_redeem',                 'cd /app && pnpm hardhat claimRedeem --arm lido --ids 0 --network mainnet',         '0 0 * * *',             'UTC', false, NULL),
+-- Unwind of a stuck USDe redemption on the USDC ARM: manual-only (enabled=false).
+-- Edit `--request-id` to the current FIFO head of the USDe adapter before using
+-- "Run now". `0` is a placeholder.
+('arm-oeth', 'mainnet_unwind_usdc_ethena_withdraw',  'cd /app && pnpm hardhat unwindUSDCEthenaWithdraw --request-id 0 --network mainnet', '0 0 * * *',          'UTC', false, NULL),
 -- ARM buffer changes: manual-only (enabled=false). Edit `--arm` and `--buffer`
 -- before using "Run now". 0.1 = 10% buffer, 1 = 100% buffer.
 ('arm-oeth', 'Set ARM Buffer - Mainnet',             'cd /app && pnpm hardhat setARMBufferAction --arm lido --buffer 0.1 --network mainnet', '0 0 * * *',          'UTC', false, NULL),

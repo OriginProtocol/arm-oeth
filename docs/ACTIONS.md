@@ -135,14 +135,14 @@ yet to execute, cancels it and requotes.
 | -------------------------- | -------------- | --------------------------------------------------------------------------------- |
 | `autoRequestUSDCWithdraw`  | `14 * * * *`   | The seeded schedule requests redemptions for all supported registered bases.      |
 | `settleUSDCEthenaWithdraw` | `*/10 * * * *` | Claim ready sUSDe withdrawals and settle USDe RFQs independently in FIFO order.   |
-| `unwindUSDCEthenaWithdraw` | Not scheduled  | Return USDe from the USDe adapter’s unexecuted FIFO head to the USDC ARM.         |
+| `unwindUSDCEthenaWithdraw` | Manual-only    | Return USDe from the USDe adapter’s unexecuted FIFO head to the USDC ARM.         |
 | `autoClaimUSDCWithdraw`    | `44 * * * *`   | Claim settled Paxos redemptions. The settlement action claims Ethena redemptions. |
 | `collectUSDCFees`          | `50 23 * * *`  | Collect fees from USDC ARM                                                        |
 | `allocateUSDC`             | `26 * * * *`   | Allocate liquidity for USDC ARM                                                   |
 | `setPricesUSDCPYUSD`       | `6 * * * *`    | Set PYUSD prices; optional tranche/ladder mode                                    |
 | `setPricesUSDCUSDG`        | `6 * * * *`    | Set USDG prices; optional tranche/ladder mode                                     |
-| `setPricesUSDCUSDE`        | Not scheduled  | Set USDe prices; optional tranche/ladder mode                                     |
-| `setPricesUSDCSUSDE`       | Not scheduled  | Set sUSDe prices using its exchange rate; optional tranche/ladder mode            |
+| `setPricesUSDCUSDE`        | `6 * * * *`    | Set USDe prices; optional tranche/ladder mode                                     |
+| `setPricesUSDCSUSDE`       | `6 * * * *`    | Set sUSDe prices using its exchange rate; optional tranche/ladder mode            |
 
 The request task defaults to `--bases PYUSD,USDG` when run manually.
 Select `--bases USDE,SUSDE` for Ethena or `--bases all` to discover supported
@@ -200,6 +200,7 @@ command before each run (see notes in `seed_schedules.sql`).
 | -------------------------------- | ------------------------------------------------------------------------- |
 | `pause`                          | Pause an Ethereum ARM (`--arm lido`, `ethena`, `oeth`, `usdc`, or `weth`) |
 | `claimRedeem`                    | Claim matured LP redeem requests on behalf of users (`--arm`, `--ids`)    |
+| `unwindUSDCEthenaWithdraw`       | Unwind the USDe adapter's unexecuted FIFO head (`--request-id`)           |
 | `setARMBufferAction`             | Set the ARM buffer (`--arm`, `--buffer`)                                  |
 | `setLiquidityProviderCapsAction` | Set liquidity-provider caps (`--arm`, `--accounts`, `--cap`)              |
 | `setTotalAssetsCapAction`        | Set the total-assets cap (`--arm`, `--cap`)                               |

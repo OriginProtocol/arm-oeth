@@ -141,7 +141,7 @@ USDe adapter. Talos tests cover independent claims and failure recovery.
 ```sh
 forge test --match-contract Unit_EthenaUSDCAssetAdapter_Test
 forge test --match-contract Fork_EthenaUSDCAssetAdapter_Test
-FORK_BLOCK_NUMBER_MAINNET=26531928 forge test --match-contract Fork_USDCEthenaARM_Smoke_Test
+forge test --match-contract Fork_USDCEthenaARM_Smoke_Test
 ```
 
 [Ethena mint/redeem API](https://docs.ethena.fi/api-documentation/overview)

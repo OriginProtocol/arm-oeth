@@ -40,7 +40,7 @@ action({
       ),
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
-    log.info("Settling Ethena withdrawals into USDC");
+    log.info("Settling USDC ARM Ethena withdrawals");
     await runUSDCWithdrawalForBases({
       bases: args.bases,
       ethenaOnly: true,
