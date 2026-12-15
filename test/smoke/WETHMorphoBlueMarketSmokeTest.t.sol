@@ -121,6 +121,40 @@ contract Fork_WETHMorphoBlueMarket_Smoke_Test is AbstractSmokeTest {
         assertEq(arm.activeMarket(), activeMarketBefore, "active market unchanged");
     }
 
+    /// @notice Collection is permissionless so it can be automated without a Safe module, but rewards
+    ///         still land on the 2/8 harvester and WETH on the ARM, whoever the caller is.
+    function test_anyoneCollectsRewardsToHarvester() external {
+        address caller = makeAddr("caller");
+        address[] memory tokens = new address[](2);
+        tokens[0] = Mainnet.MORPHO;
+        tokens[1] = Mainnet.WETH;
+
+        for (uint256 i; i < markets.length; ++i) {
+            MorphoBlueMarket market = markets[i];
+            uint256 harvesterBefore = IERC20(Mainnet.MORPHO).balanceOf(Mainnet.MULTISIG_2_OF_8);
+            uint256 armBefore = weth.balanceOf(address(arm));
+            deal(Mainnet.MORPHO, address(market), 100 ether);
+            deal(Mainnet.WETH, address(market), 1 ether);
+
+            vm.prank(caller);
+            market.collectRewards(tokens);
+
+            assertEq(
+                IERC20(Mainnet.MORPHO).balanceOf(Mainnet.MULTISIG_2_OF_8) - harvesterBefore,
+                100 ether,
+                string.concat(deploymentNames[i], ": MORPHO to the 2/8")
+            );
+            assertEq(
+                weth.balanceOf(address(arm)) - armBefore,
+                1 ether,
+                string.concat(deploymentNames[i], ": WETH to the ARM")
+            );
+            assertEq(
+                IERC20(Mainnet.MORPHO).balanceOf(caller), 0, string.concat(deploymentNames[i], ": caller gets nothing")
+            );
+        }
+    }
+
     function test_lifecycle_wstETH_965() external {
         _assertLifecycle(markets[0]);
     }

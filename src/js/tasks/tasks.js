@@ -697,7 +697,10 @@ task("collectFees").setAction(async (_, __, runSuper) => {
   return runSuper();
 });
 
-subtask("collectRewards", "Collect rewards")
+subtask(
+  "collectRewards",
+  "Collect rewards. For a harvester-only wrapper (USDC, deployment 046), prints the harvester Safe transaction instead of sending",
+)
   .addParam(
     "arm",
     "The ARM to collect rewards for: Lido, USDC or WETH",
