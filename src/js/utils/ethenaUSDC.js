@@ -13,8 +13,6 @@ const ADAPTER_ABI = [
   "function nextPendingIndex() view returns (uint256)",
   "function requests(uint256) view returns (uint256 usdeAmount,bytes32 orderHash,uint128 nonce,uint128 usdcAmount)",
   "function reservedNonces(uint128) view returns (bool)",
-  "function convertToAssets(uint256 shares) view returns (uint256)",
-  "function MAX_USDE_PER_REQUEST() view returns (uint256)",
   "function minimumRedeemUSDC(uint256 requestId) view returns (uint256)",
   "function orderExecuted(uint256) view returns (bool)",
   "function cancelOrder(uint256 requestId,bytes32 expectedOrderHash)",
@@ -24,12 +22,10 @@ const ADAPTER_ABI = [
 const MINTING_ABI = [
   `function hashOrder(${ORDER}) view returns (bytes32)`,
   "function verifyNonce(address,uint128) view returns (uint128,uint256,uint256)",
-  "error InvalidNonce()",
 ];
 const adapterInterface = new Interface(ADAPTER_ABI);
-const legacyAuthorizationTopic = new Interface([
-  "event OrderAuthorized(uint256 indexed requestId,bytes32 indexed orderHash,uint128 nonce,uint128 usdcAmount)",
-]).getEvent("OrderAuthorized").topicHash;
+// 10,000 blocks is about 33 hours, far beyond the 15-minute maximum order TTL.
+const LOOKBACK_BLOCKS = 10000;
 
 const positiveInteger = (value, name, max = 100000) => {
   const n = Number(value);
@@ -176,27 +172,17 @@ const buildOrder = async ({
 };
 
 // Reconstruct the RFQ from the adapter's event regardless of the transaction's entry point.
-const recoverOrder = async ({
-  adapter,
-  minting,
-  provider,
-  id,
-  request,
-  lookbackBlocks = 10000,
-}) => {
+// Returns undefined when the authorization is older than the lookback window.
+const recoverOrder = async ({ adapter, minting, provider, id, request }) => {
   const hash = request.orderHash;
   if (hash === ZeroHash) throw new Error("No authorized Ethena order");
   const address = await adapter.getAddress();
   const latest = await provider.getBlockNumber();
-  const earliest = Math.max(
-    0,
-    latest - positiveInteger(lookbackBlocks, "lookbackBlocks", 10000000),
-  );
+  const earliest = Math.max(0, latest - LOOKBACK_BLOCKS);
   const topics = adapterInterface.encodeFilterTopics("OrderAuthorized", [
     id,
     hash,
   ]);
-  topics[0] = [topics[0], legacyAuthorizationTopic];
   for (let toBlock = latest; toBlock >= earliest; toBlock -= 1000) {
     const logs = await provider.getLogs({
       address,
@@ -205,38 +191,22 @@ const recoverOrder = async ({
       toBlock,
     });
     if (!logs.length) continue;
-    const log = logs[logs.length - 1];
-    const event = adapterInterface.parseLog(log);
-    let order;
-    if (event) {
-      order = {
-        order_id: event.args.orderId,
-        order_type: 1,
-        expiry: event.args.expiry,
-        nonce: event.args.nonce,
-        benefactor: address,
-        beneficiary: address,
-        collateral_asset: await adapter.asset(),
-        collateral_amount: event.args.usdcAmount,
-        usde_amount: request.usdeAmount,
-      };
-    } else {
-      // Earlier events omitted the order ID and expiry. Recover direct calls from calldata.
-      const tx = await provider.getTransaction(log.transactionHash);
-      if (!tx?.to || getAddress(tx.to) !== getAddress(address))
-        throw new Error("Missing Ethena authorization transaction");
-      const decoded = adapterInterface.parseTransaction({ data: tx.data });
-      if (decoded?.name !== "authorizeOrder" || decoded.args.requestId !== id)
-        throw new Error("Invalid Ethena authorization calldata");
-      order = decoded.args.order.toObject();
-    }
+    const { args } = adapterInterface.parseLog(logs[logs.length - 1]);
+    const order = {
+      order_id: args.orderId,
+      order_type: 1,
+      expiry: args.expiry,
+      nonce: args.nonce,
+      benefactor: address,
+      beneficiary: address,
+      collateral_asset: await adapter.asset(),
+      collateral_amount: args.usdcAmount,
+      usde_amount: request.usdeAmount,
+    };
     if ((await minting.hashOrder(order)) !== hash)
       throw new Error("Recovered Ethena order hash mismatch");
     return order;
   }
-  throw new Error(
-    `Ethena authorization not found in ${lookbackBlocks} blocks; increase --lookback-blocks`,
-  );
 };
 
 module.exports = {

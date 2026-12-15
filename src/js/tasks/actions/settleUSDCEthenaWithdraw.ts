@@ -33,12 +33,6 @@ action({
         types.int,
       )
       .addOptionalParam(
-        "lookbackBlocks",
-        "Blocks to search when recovering an existing RFQ authorization.",
-        10_000,
-        types.int,
-      )
-      .addOptionalParam(
         "unwindBelow",
         "Unwind a USDe FIFO head below this size when its quote is below the floor (USDe units). 0 disables.",
         "5000",
@@ -60,7 +54,6 @@ action({
         logError: log.error,
         maxRequests: args.maxRequests,
         orderTtl: args.orderTtl,
-        lookbackBlocks: args.lookbackBlocks,
         unwindBelow: args.unwindBelow,
       },
     });

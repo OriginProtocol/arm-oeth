@@ -26,9 +26,6 @@ const {
 const address = "0x0000000000000000000000000000000000000123";
 const unstaker = "0x0000000000000000000000000000000000000456";
 const iface = new Interface(ADAPTER_ABI);
-const legacyIface = new Interface([
-  "event OrderAuthorized(uint256 indexed requestId,bytes32 indexed orderHash,uint128 nonce,uint128 usdcAmount)",
-]);
 const hashOrder = (order) =>
   keccak256(iface.encodeFunctionData("authorizeOrder", [0, order]));
 const quote = () => ({
@@ -52,15 +49,11 @@ const request = (overrides = {}) => ({
   ...overrides,
 });
 
-const fixture = ({
-  authorizationTarget = address,
-  legacyAuthorization = false,
-} = {}) => {
+const fixture = () => {
   const calls = [];
   const requests = [request()];
   const executed = new Set();
   const reserved = new Set();
-  const transactions = new Map();
   const logs = [];
   let timestamp = 1000;
   let nextPendingIndex = 0;
@@ -104,22 +97,15 @@ const fixture = ({
           usdcAmount: order.collateral_amount,
         };
         reserved.add(order.nonce);
-        const transactionHash = `tx-${transactions.size}`;
-        transactions.set(transactionHash, {
-          to: authorizationTarget,
-          data:
-            authorizationTarget === address
-              ? iface.encodeFunctionData("authorizeOrder", [id, order])
-              : "0x",
-        });
-        const eventIface = legacyAuthorization ? legacyIface : iface;
-        const fields = [id, hash, order.nonce, order.collateral_amount];
-        if (!legacyAuthorization) fields.push(order.expiry, order.order_id);
-        const event = eventIface.encodeEventLog(
-          eventIface.getEvent("OrderAuthorized"),
-          fields,
-        );
-        logs.push({ ...event, transactionHash });
+        const event = iface.encodeEventLog(iface.getEvent("OrderAuthorized"), [
+          id,
+          hash,
+          order.nonce,
+          order.collateral_amount,
+          order.expiry,
+          order.order_id,
+        ]);
+        logs.push(event);
         return tx("authorizeOrder");
       },
       { staticCall: async () => calls.push("simulateAuthorization") },
@@ -169,7 +155,6 @@ const fixture = ({
               : !filter || filter === entry.topics[i],
           ),
         ),
-      getTransaction: async (hash) => transactions.get(hash),
     },
     api: {
       quote: async (benefactor, amount) => {
@@ -836,11 +821,8 @@ test("an executed order is skipped without API calls or new authorization", asyn
   assert.deepEqual(calls, []);
 });
 
-test("restart recovers the exact authorized order from a wrapped transaction event", async () => {
-  const { ctx, calls } = fixture({ authorizationTarget: unstaker });
-  ctx.provider.getTransaction = async () => {
-    throw new Error("Wrapped authorization should be recovered from the event");
-  };
+test("restart recovers the exact authorized order from its event", async () => {
+  const { ctx, calls } = fixture();
   const submit = ctx.api.submit;
   ctx.api.submit = async () => {
     throw new Error("HTTP timeout");
@@ -865,19 +847,6 @@ test("restart recovers the exact authorized order from a wrapped transaction eve
   );
 });
 
-test("older direct authorizations are recovered from transaction calldata", async () => {
-  const { ctx, calls } = fixture({ legacyAuthorization: true });
-  await settleRequest(ctx, 0n);
-  const original = calls.find((call) => call.submitted).submitted;
-  calls.length = 0;
-  await settleRequest(ctx, 0n);
-  assert.equal(
-    hashOrder(calls.find((call) => call.submitted).submitted),
-    hashOrder(original),
-  );
-  assert.equal(calls.includes("authorizeOrder"), false);
-});
-
 for (const status of ["pending", "executed"]) {
   test(`API ${status} does not trigger replacement or imply an ARM claim`, async () => {
     const { ctx, calls, setStatus } = fixture();
@@ -891,9 +860,7 @@ for (const status of ["pending", "executed"]) {
 
 for (const status of ["expired", "rejected", "reverted"]) {
   test(`${status} RFQ is revoked before replacement with a fresh RFQ and nonce`, async () => {
-    const { ctx, calls, requests, setTime, setStatus } = fixture({
-      authorizationTarget: unstaker,
-    });
+    const { ctx, calls, requests, setTime, setStatus } = fixture();
     await settleRequest(ctx, 0n);
     const firstNonce = requests[0].nonce;
     const firstOrder = calls.find((call) => call.submitted).submitted;
@@ -910,15 +877,23 @@ for (const status of ["expired", "rejected", "reverted"]) {
   });
 }
 
-test("missing authorization history and upstream status failures preserve the active authorization", async () => {
-  const { ctx, calls, logs } = fixture();
+test("an authorization older than the lookback window is revoked and replaced", async () => {
+  const { ctx, calls, logs, requests } = fixture();
   await settleRequest(ctx, 0n);
-  const saved = [...logs];
+  const firstNonce = requests[0].nonce;
   logs.length = 0;
   calls.length = 0;
-  await assert.rejects(settleRequest(ctx, 0n), /authorization not found/);
-  assert.deepEqual(calls, []);
-  logs.push(...saved);
+  await settleRequest(ctx, 0n);
+  assert.notEqual(requests[0].nonce, firstNonce);
+  assert(
+    calls.indexOf("confirmed:cancelOrder") < calls.indexOf("authorizeOrder"),
+  );
+});
+
+test("upstream status failures preserve the active authorization", async () => {
+  const { ctx, calls } = fixture();
+  await settleRequest(ctx, 0n);
+  calls.length = 0;
   ctx.api.status = async () => {
     throw new Error("API unavailable");
   };
@@ -1023,7 +998,7 @@ test("FIFO claiming stops at the first unsettled request and sums whole shares a
     assert.deepEqual(opts, { blockTag: 100 });
     return read(id);
   };
-  await claimReadyRequests(ctx, { minAmount: 99.9 });
+  await claimReadyRequests(ctx);
   assert.equal(calls.find((call) => call.claim).claim, 100n * 10n ** 18n);
 });
 
@@ -1031,21 +1006,17 @@ test("FIFO head cannot be skipped even if later orders settled", async () => {
   const { ctx, calls, requests, executed } = fixture();
   requests.push(request({ usdcAmount: 200_000_000n }));
   executed.add(1);
-  await claimReadyRequests(ctx, { minAmount: 0 });
+  await claimReadyRequests(ctx);
   assert.deepEqual(calls, []);
 });
 
-test("claim threshold uses quoted USDC proceeds and bounded batches preserve whole requests", async () => {
+test("bounded claim batches preserve whole requests", async () => {
   const { ctx, calls, requests, executed } = fixture();
-  requests[0].usdcAmount = 99_900_000n;
+  requests.push(request(), request());
   executed.add(0);
-  await claimReadyRequests(ctx, { minAmount: 100 });
-  assert.deepEqual(calls, []);
-  requests.push(request({ usdcAmount: 199_800_000n }));
   executed.add(1);
-  await claimReadyRequests(ctx, { minAmount: 100, maxRequests: 1 });
-  assert.deepEqual(calls, []);
-  await claimReadyRequests(ctx, { minAmount: 100, maxRequests: 2 });
+  executed.add(2);
+  await claimReadyRequests(ctx, { maxRequests: 2 });
   assert.equal(calls.find((call) => call.claim).claim, 200n * 10n ** 18n);
 });
 

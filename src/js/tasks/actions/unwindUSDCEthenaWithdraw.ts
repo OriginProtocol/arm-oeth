@@ -14,23 +14,13 @@ action({
     "Unwind the USDe adapter’s unexecuted FIFO head back to the USDC ARM",
   chains: [1],
   params: (t) =>
-    t
-      .addParam(
-        "base",
-        "Ethena base on the USDC ARM (USDE)",
-        undefined,
-        types.string,
-      )
-      .addParam(
-        "requestId",
-        "Expected FIFO head request ID",
-        undefined,
-        types.string,
-      ),
+    t.addParam(
+      "requestId",
+      "Expected FIFO head request ID",
+      undefined,
+      types.string,
+    ),
   run: async ({ signer, args }) => {
-    if (args.base.toUpperCase() !== "USDE")
-      throw new Error("--base must be USDE. sUSDe requests settle in USDC.");
-
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
     const requestId = ethers.getUint(args.requestId);
     if (requestId >= UNWIND_CLAIM_FLAG)

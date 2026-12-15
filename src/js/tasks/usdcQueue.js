@@ -1,13 +1,7 @@
 const { getArmBaseSymbols, normalizeBaseSymbol } = require("../utils/arm");
 const { runForBases } = require("../utils/priceActionUtils");
-const {
-  requestPaxosWithdrawals,
-  claimPaxosWithdrawals,
-} = require("./paxosQueue");
-const {
-  requestEthenaUSDCWithdrawals,
-  claimEthenaUSDCWithdrawals,
-} = require("./ethenaUSDCQueue");
+const { requestPaxosWithdrawals } = require("./paxosQueue");
+const { requestEthenaUSDCWithdrawals } = require("./ethenaUSDCQueue");
 
 const ethenaBases = ["USDE", "SUSDE"];
 const paxosBases = ["PYUSD", "USDG"];
@@ -72,24 +66,19 @@ const runUSDCWithdrawalForBases = async ({
   return runForBases({ ...runOptions, ...selection });
 };
 
-const route = (options, paxos, ethena) => {
+const requestUSDCWithdrawals = (options) => {
   const base = normalizeBaseSymbol(options.base);
-  return (usdcWithdrawalProtocol(base) === "ethena" ? ethena : paxos)({
-    ...options,
-    base,
-  });
+  const request =
+    usdcWithdrawalProtocol(base) === "ethena"
+      ? requestEthenaUSDCWithdrawals
+      : requestPaxosWithdrawals;
+  return request({ ...options, base });
 };
-
-const requestUSDCWithdrawals = (options) =>
-  route(options, requestPaxosWithdrawals, requestEthenaUSDCWithdrawals);
-const claimUSDCWithdrawals = (options) =>
-  route(options, claimPaxosWithdrawals, claimEthenaUSDCWithdrawals);
 
 module.exports = {
   DEFAULT_USDC_WITHDRAW_BASES,
   usdcWithdrawBases,
   runUSDCWithdrawalForBases,
   requestUSDCWithdrawals,
-  claimUSDCWithdrawals,
   usdcWithdrawalProtocol,
 };

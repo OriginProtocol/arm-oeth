@@ -54,7 +54,7 @@ authorizing a fresh order and nonce. A verified execution prevents cancellation.
 USDC donations do not make an unexecuted request claimable.
 
 For an unexecuted FIFO head, the owner or operator can manually run
-`unwindUSDCEthenaWithdraw --network mainnet --base USDE --request-id <id>`.
+`unwindUSDCEthenaWithdraw --network mainnet --request-id <id>`.
 Use the current head ID. Unwind revokes any live authorization, returns USDe to
 the ARM and removes the pending value in the same transaction.
 
@@ -92,7 +92,6 @@ must be the ARM and adapter operator or owner where required.
 ```sh
 pnpm hardhat autoRequestUSDCWithdraw --network mainnet --bases all
 pnpm hardhat settleUSDCEthenaWithdraw --network mainnet
-pnpm hardhat autoClaimUSDCWithdraw --network mainnet --bases USDE,SUSDE
 ```
 
 The seeded request runs hourly and discovers registered bases. The task's manual
@@ -110,12 +109,11 @@ USDe head waits for the next run without stopping sUSDe. The default limit is 20
 sUSDe claims, 20 USDe settlement attempts, and 20 claims of already-executed USDe
 requests per run.
 
-The separate claim action also handles both Ethena assets when selected. It uses
-`--min-amount` (default 100 USDC) for USDC proceeds and skips the cutoff for sUSDe
-claims. Authorized USDe orders are recovered from on-chain events and checked
-against the current order hash. Older direct authorizations can be recovered from
-calldata. Increase `--lookback-blocks` from 10,000 if needed. The RFQ order TTL
-defaults to 120 seconds and is capped at 900 seconds.
+The settlement action is the only one that claims Ethena requests. Authorized USDe
+orders are recovered from on-chain events over the last 10,000 blocks and checked
+against the current order hash. An authorization older than that window has
+expired, so Talos revokes it and requests a fresh RFQ. The RFQ order TTL defaults
+to 120 seconds and is capped at 900 seconds.
 
 A valid pending API order is left alone. Talos resubmits a still-valid authorization
 if the API has yet to receive it. An API timeout leaves the authorization for the

@@ -2,53 +2,42 @@ import { ethers } from "ethers";
 import { types } from "hardhat/config";
 
 import { action } from "../lib/action";
-import {
-  DEFAULT_USDC_WITHDRAW_BASES,
-  claimUSDCWithdrawals,
-  runUSDCWithdrawalForBases,
-} from "../usdcQueue";
+import { claimPaxosWithdrawals } from "../paxosQueue";
+import { runForBases } from "../../utils/priceActionUtils";
 import { mainnet } from "../../utils/addresses";
 const multiAssetARMAbi = require("../../../abis/MultiAssetARM.json");
 
 action({
   name: "autoClaimUSDCWithdraw",
-  description:
-    "Claim settled USDC or mature sUSDe withdrawals for the USDC ARM",
+  description: "Claim USDC settled by Paxos redemptions for the USDC ARM",
   chains: [1],
   params: (t) =>
     t
       .addOptionalParam(
         "bases",
-        "Comma-separated bases (PYUSD,USDG,USDE,SUSDE), or all registered bases.",
-        DEFAULT_USDC_WITHDRAW_BASES,
+        "Comma-separated list of base assets to claim withdrawals for.",
+        "PYUSD,USDG",
         types.string,
       )
       .addOptionalParam(
         "minAmount",
-        "Minimum settled USDC before claiming (1 = 1 USDC). Mature sUSDe claims pay USDe and skip this cutoff.",
+        "Minimum settled amount required before a claim is made (token units).",
         100,
         types.float,
-      )
-      .addOptionalParam(
-        "maxRequests",
-        "Maximum whole FIFO requests per Ethena adapter claim.",
-        20,
-        types.int,
       ),
   run: async ({ signer, log, args }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
 
-    log.info("Claiming settled USDC ARM withdrawals");
-    await runUSDCWithdrawalForBases({
-      bases: args.bases,
+    log.info("Claiming USDC ARM withdrawals settled by Paxos");
+    await runForBases({
+      bases: String(args.bases).split(","),
       actionName: "Claiming withdrawals",
-      fn: claimUSDCWithdrawals,
+      fn: claimPaxosWithdrawals,
       options: {
         signer,
         arm,
         armName: "USDC",
         minAmount: args.minAmount,
-        maxRequests: args.maxRequests,
       },
     });
   },

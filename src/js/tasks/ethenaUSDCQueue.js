@@ -155,7 +155,8 @@ const settleUnexecutedRequest = async (ctx, id, initialRequest) => {
   if (request.orderHash !== ZeroHash) {
     order = await recoverOrder({ ...ctx, id, request });
     block = await ctx.provider.getBlock("latest");
-    const expired = BigInt(block.timestamp) > BigInt(order.expiry);
+    // An authorization older than the lookback window has outlived any order TTL.
+    const expired = !order || BigInt(block.timestamp) > BigInt(order.expiry);
     const belowFloor =
       !expired &&
       BigInt(order.collateral_amount) <
@@ -257,7 +258,6 @@ const settlePendingRequests = async (ctx, { maxRequests } = {}) => {
         // Clear any settled orders left by earlier runs before submitting another RFQ.
         if (remainingClaims === 0) return;
         const claimed = await claimReadyRequests(ctx, {
-          minAmount: 0,
           maxRequests: remainingClaims,
         });
         if (claimed === 0) return;
@@ -269,8 +269,7 @@ const settlePendingRequests = async (ctx, { maxRequests } = {}) => {
 
         // Submitted orders may settle asynchronously. The next run starts at the same head.
         if (!(await ctx.adapter.orderExecuted(id))) return;
-        if (!(await claimReadyRequests(ctx, { minAmount: 0, maxRequests: 1 })))
-          return;
+        if (!(await claimReadyRequests(ctx, { maxRequests: 1 }))) return;
       }
 
       const next = await ctx.adapter.nextPendingIndex();
@@ -287,20 +286,14 @@ const settlePendingRequests = async (ctx, { maxRequests } = {}) => {
 const settleEthenaUSDCWithdrawals = async (options) =>
   settlePendingRequests(await context(options), options);
 
-const claimReadyRequests = async (
-  ctx,
-  { minAmount = 100, maxRequests = 20 } = {},
-) => {
+const claimReadyRequests = async (ctx, { maxRequests = 20 } = {}) => {
   const limit = positiveInteger(maxRequests, "maxRequests", 1000);
   const isSUSDe = ctx.baseSymbol === "SUSDE";
-  const minimum = isSUSDe ? 0n : parseUnits(minAmount.toString(), 6);
-  if (minimum < 0n) throw new Error("minAmount must be non-negative");
   // Pin queue reads so concurrent workers cannot produce a mixed FIFO snapshot.
   const blockTag = { blockTag: await ctx.provider.getBlockNumber() };
   const start = await ctx.adapter.nextPendingIndex(blockTag);
   const total = await ctx.adapter.totalRequests(blockTag);
   let shares = 0n;
-  let received = 0n;
   let claimed = 0;
   for (let id = start; id < total && id < start + BigInt(limit); id++) {
     const ready = isSUSDe
@@ -313,15 +306,10 @@ const claimReadyRequests = async (
     if (requestShares === 0n)
       throw new Error(`Missing Ethena FIFO request ${id}`);
     shares += requestShares;
-    if (!isSUSDe) received += request.usdcAmount;
     claimed++;
   }
-  if (shares === 0n || received < minimum) {
-    ctx.log(
-      isSUSDe
-        ? "No sUSDe requests are claimable at the FIFO head"
-        : `Only ${formatUnits(received, 6)} USDC claimable in the Ethena FIFO prefix`,
-    );
+  if (shares === 0n) {
+    ctx.log(`No ${ctx.baseSymbol} requests are claimable at the FIFO head`);
     return 0;
   }
   await ctx.confirm(
@@ -331,13 +319,9 @@ const claimReadyRequests = async (
   return claimed;
 };
 
-const claimEthenaUSDCWithdrawals = async (options) =>
-  claimReadyRequests(await context(options), options);
-
 module.exports = {
   requestEthenaUSDCWithdrawals,
   settleEthenaUSDCWithdrawals,
-  claimEthenaUSDCWithdrawals,
   settleRequest,
   settlePendingRequests,
   claimReadyRequests,
