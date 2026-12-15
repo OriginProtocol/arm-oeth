@@ -49,6 +49,7 @@ action({
       bases: args.bases,
       actionName: "Requesting withdrawals",
       fn: requestUSDCWithdrawals,
+      continueOnError: true,
       options: {
         signer,
         arm,

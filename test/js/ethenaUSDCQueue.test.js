@@ -663,6 +663,31 @@ test("settlement can quote the next head after same-run execution and confirmed 
   );
 });
 
+test("settlement moves past an unwound small head and claims the executed request behind it", async () => {
+  const { ctx, calls, requests, executed, setMinimumPayout } = fixture();
+  requests.push(request());
+  executed.add(1);
+  setMinimumPayout(99_900_001n);
+  ctx.unwindBelow = "5000";
+  const claim = ctx.arm.claimBaseAssetRedeem;
+  ctx.arm.claimBaseAssetRedeem = async (base, shares) => {
+    if (shares !== 1n << 255n) return claim(base, shares);
+    calls.push({ unwound: shares });
+    requests[0] = request({ usdeAmount: 0n });
+    return { name: "claimBaseAssetRedeem", next: 1 };
+  };
+
+  await settlePendingRequests(ctx);
+
+  assert.equal(calls.filter((call) => call.unwound).length, 1);
+  assert.equal(calls.find((call) => call.claim).claim, requests[1].usdeAmount);
+  assert.equal(await ctx.adapter.nextPendingIndex(), 2n);
+  assert.equal(
+    calls.some((call) => call.submitted),
+    false,
+  );
+});
+
 test("settlement stops at a USDe head that is below the floor or pending", async () => {
   for (const condition of ["below the floor", "pending"]) {
     const { ctx, calls, requests, setMinimumPayout, setStatus } = fixture();
@@ -793,6 +818,38 @@ test("the base runner stops at the first error unless continuation is enabled", 
     (thrown) => thrown === error,
   );
   assert.deepEqual(visited, ["USDE"]);
+});
+
+test("a failing Paxos base does not stop requests for the other registered bases", async () => {
+  const arm = {
+    getBaseAssets: async () => [
+      mainnet.PYUSD,
+      mainnet.USDG,
+      mainnet.USDe,
+      mainnet.sUSDe,
+    ],
+  };
+  const visited = [];
+  const failure = new Error("Paxos request failed");
+  await assert.rejects(
+    runUSDCWithdrawalForBases({
+      bases: "all",
+      continueOnError: true,
+      actionName: "Requesting withdrawals",
+      options: { arm, armName: "USDC" },
+      fn: async ({ base }) => {
+        visited.push(base);
+        if (base === "PYUSD") throw failure;
+      },
+    }),
+    (error) => {
+      assert(error instanceof AggregateError);
+      assert.equal(error.errors.length, 1);
+      assert.equal(error.errors[0].cause, failure);
+      return true;
+    },
+  );
+  assert.deepEqual(visited, ["PYUSD", "USDG", "USDE", "SUSDE"]);
 });
 
 test("sUSDe readiness holds the FIFO head and never calls the RFQ API", async () => {

@@ -65,7 +65,8 @@ pending sUSDe withdrawal to marking the returned USDe. Equal marks are neutral
 apart from USDC rounding. Keep both marks equal and update them in a single
 Safe batch. A higher USDe mark creates a predictable NAV gain that new LPs can
 share in at existing LPs' expense. A lower USDe mark reduces NAV on claim.
-The ARM restricts lowering either mark while the asset has meaningful exposure.
+The ARM rejects lowering either mark with `TooManyBaseAssets` once the asset's
+exposure reaches 0.000001 USDC (`MIN_LIQUIDITY`).
 
 The Origin multisig helper's Guard fails the review of a proposed cross-price
 update if the final USDe and sUSDe marks differ. Athena checks the on-chain
@@ -98,14 +99,17 @@ The seeded request runs hourly and discovers registered bases. The task's manual
 default remains `PYUSD,USDG`. Confirm any existing custom request schedule selects both Ethena bases. For sizing, the default minimum balance is 100
 base tokens. Balances above 1,000 base tokens trigger a request regardless of
 liquidity. Balances between those thresholds queue when available USDC is at most
-100 USDC. USDe returned from sUSDe claims follows the same policy as all other
+100 USDC. USDe requests have their own 5,000 USDe minimum (`--usde-min-amount`),
+because Ethena nets a fixed cost out of each redemption. USDe returned from sUSDe claims follows the same policy as all other
 USDe in the ARM. The action simulates each request before sending.
 
 The settlement action runs every ten minutes, discovers Ethena markets, and
 processes them independently. It claims each ready sUSDe FIFO prefix through the
 ARM without contacting Ethena's RFQ API. For USDe, it first claims already-executed
 orders, then handles RFQs one FIFO head at a time. An asynchronous or below-floor
-USDe head waits for the next run without stopping sUSDe. The default limit is 20
+USDe head waits for the next run without stopping sUSDe. A below-floor head
+smaller than 5,000 USDe (`--unwind-below`) is unwound to the ARM instead, and the
+run moves on to the request behind it. The default limit is 20
 sUSDe claims, 20 USDe settlement attempts, and 20 claims of already-executed USDe
 requests per run.
 

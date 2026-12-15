@@ -267,6 +267,13 @@ const settlePendingRequests = async (ctx, { maxRequests } = {}) => {
         await settleRequest(ctx, id);
         attempts++;
 
+        // An unwound head leaves the queue without executing: move on to the next request.
+        const advanced = await ctx.adapter.nextPendingIndex();
+        if (advanced > id) {
+          id = advanced;
+          continue;
+        }
+
         // Submitted orders may settle asynchronously. The next run starts at the same head.
         if (!(await ctx.adapter.orderExecuted(id))) return;
         if (!(await claimReadyRequests(ctx, { maxRequests: 1 }))) return;

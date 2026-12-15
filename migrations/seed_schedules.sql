@@ -74,8 +74,9 @@ INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, not
 ('arm-oeth', 'mainnet_claim_redeem',                 'cd /app && pnpm hardhat claimRedeem --arm lido --ids 0 --network mainnet',         '0 0 * * *',             'UTC', false, NULL),
 -- Unwind of a stuck USDe redemption on the USDC ARM: manual-only (enabled=false).
 -- Edit `--request-id` to the current FIFO head of the USDe adapter before using
--- "Run now". `0` is a placeholder.
-('arm-oeth', 'mainnet_unwind_usdc_ethena_withdraw',  'cd /app && pnpm hardhat unwindUSDCEthenaWithdraw --request-id 0 --network mainnet', '0 0 * * *',          'UTC', false, NULL),
+-- "Run now". The placeholder `999999999` is never the FIFO head, so an unedited
+-- run reverts with "Adapter: head changed".
+('arm-oeth', 'mainnet_unwind_usdc_ethena_withdraw',  'cd /app && pnpm hardhat unwindUSDCEthenaWithdraw --request-id 999999999 --network mainnet', '0 0 * * *',          'UTC', false, NULL),
 -- Active lending market changes: manual-only (enabled=false). Edit `--arm` and
 -- `--market` before using "Run now". The market must already be supported by the
 -- ARM (addMarkets). The placeholder address below is not a supported market, so
