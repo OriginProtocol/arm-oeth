@@ -200,6 +200,7 @@ command before each run (see notes in `seed_schedules.sql`).
 | -------------------------------- | ------------------------------------------------------------------------- |
 | `pause`                          | Pause an Ethereum ARM (`--arm lido`, `ethena`, `oeth`, `usdc`, or `weth`) |
 | `claimRedeem`                    | Claim matured LP redeem requests on behalf of users (`--arm`, `--ids`)    |
+| `setActiveMarketAction`          | Set the active lending market (`--arm`, `--market`)                       |
 | `unwindUSDCEthenaWithdraw`       | Unwind the USDe adapter's unexecuted FIFO head (`--request-id`)           |
 | `setARMBufferAction`             | Set the ARM buffer (`--arm`, `--buffer`)                                  |
 | `setLiquidityProviderCapsAction` | Set liquidity-provider caps (`--arm`, `--accounts`, `--cap`)              |

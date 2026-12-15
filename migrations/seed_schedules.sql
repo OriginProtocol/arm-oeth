@@ -76,6 +76,11 @@ INSERT INTO schedules (product, name, command, cron_expr, timezone, enabled, not
 -- Edit `--request-id` to the current FIFO head of the USDe adapter before using
 -- "Run now". `0` is a placeholder.
 ('arm-oeth', 'mainnet_unwind_usdc_ethena_withdraw',  'cd /app && pnpm hardhat unwindUSDCEthenaWithdraw --request-id 0 --network mainnet', '0 0 * * *',          'UTC', false, NULL),
+-- Active lending market changes: manual-only (enabled=false). Edit `--arm` and
+-- `--market` before using "Run now". The market must already be supported by the
+-- ARM (addMarkets). The placeholder address below is not a supported market, so
+-- an unedited run fails. The zero address removes the active market.
+('arm-oeth', 'Set Active Market - Mainnet',          'cd /app && pnpm hardhat setActiveMarketAction --arm usdc --market 0x0000000000000000000000000000000000000001 --network mainnet', '0 0 * * *', 'UTC', false, NULL),
 -- ARM buffer changes: manual-only (enabled=false). Edit `--arm` and `--buffer`
 -- before using "Run now". 0.1 = 10% buffer, 1 = 100% buffer.
 ('arm-oeth', 'Set ARM Buffer - Mainnet',             'cd /app && pnpm hardhat setARMBufferAction --arm lido --buffer 0.1 --network mainnet', '0 0 * * *',          'UTC', false, NULL),
