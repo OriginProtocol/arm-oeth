@@ -319,6 +319,30 @@
     {
       "implementation": "0xBf97373140A9A363F02384354536704B8861e838",
       "name": "USDC_ARM_MORPHO_BLUE_PRIME"
+    },
+    {
+      "implementation": "0x4cA295039ab8662a28FA2EC5DcFef8442b110F87",
+      "name": "WETH_ARM_MORPHO_BLUE_WSTETH_965_IMPL"
+    },
+    {
+      "implementation": "0x346d21cF968e552B78a6f62946506B783a097787",
+      "name": "WETH_ARM_MORPHO_BLUE_WSTETH_965"
+    },
+    {
+      "implementation": "0x5880Fdf65356Ff6Dd4db90712Eb9f3DbC1a811Ab",
+      "name": "WETH_ARM_MORPHO_BLUE_WSTETH_945_IMPL"
+    },
+    {
+      "implementation": "0x07f9fbB94d2E753D706d1Ab4A9bD1a7E868D3742",
+      "name": "WETH_ARM_MORPHO_BLUE_WSTETH_945"
+    },
+    {
+      "implementation": "0x3a2A5C8927d643DaAc8608D3Affe95695951d720",
+      "name": "WETH_ARM_MORPHO_BLUE_WEETH_945_IMPL"
+    },
+    {
+      "implementation": "0xE7DF1EbB582Ba0b0aaaFb51E2Db49863DdfaC670",
+      "name": "WETH_ARM_MORPHO_BLUE_WEETH_945"
     }
   ],
   "executions": [
@@ -567,6 +591,12 @@
       "proposalId": 1,
       "tsDeployment": 1796978819,
       "tsGovernance": 1
+    },
+    {
+      "name": "048_DeployWETHMorphoBlueMarketsScript",
+      "proposalId": 0,
+      "tsDeployment": 1797407351,
+      "tsGovernance": 0
     }
   ]
 }
