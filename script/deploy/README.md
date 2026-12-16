@@ -254,7 +254,11 @@ different description were submitted, the replay would create a new proposal and
 
 After execution, verify `supportedMarkets(proxy)` for all three. Registration leaves `activeMarket`
 unchanged; the operator can then call `setActiveMarket(proxy)` to move the ARM's liquidity to one of
-these markets. This redeems the whole position in the previous market first.
+these markets. This redeems the whole position in the previous market first, so it reverts if that
+market lacks liquidity. Before switching, check the `lending market liquidity shortfall` printed by
+`npx hardhat snap --arm WETH` (`max(0, position value - maxWithdraw(arm))`) is zero, and simulate
+`setActiveMarket(proxy)` from the operator account to confirm the full redemption and the allocation
+succeed.
 
 ### Governance metadata tracking
 

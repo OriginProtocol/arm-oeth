@@ -372,8 +372,12 @@ const logLiquidity = async ({ block, arm, base }) => {
   const accruedFees = await armContract.feesAccrued({ blockTag });
   const buffer = await getArmBuffer(armContract, blockTag);
   const bufferPercent = (buffer * 10000n) / parseUnits("1");
+  // What the ARM cannot withdraw right now. previewRedeem ignores the market's free liquidity,
+  // and the Morpho Blue wrapper returns the same value as convertToAssets, so compare with maxWithdraw.
   const lendingMarketLiquidityShortfall =
-    lendingMarketBalance - lendingMarketRedeemableBalance;
+    lendingMarketBalance > lendingMarketMaxWithdraw
+      ? lendingMarketBalance - lendingMarketMaxWithdraw
+      : 0n;
 
   console.log(
     `${formatUnits(
