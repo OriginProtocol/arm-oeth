@@ -222,6 +222,44 @@ the operator can then call `setActiveMarket(proxy)` to select a market and alloc
 Once registration is confirmed on-chain, set this script's `tsGovernance` to `1` in the deployment
 file so subsequent fork runs can skip its manual-action simulation.
 
+### Direct Morpho Blue markets for the WETH ARM (deployment 048)
+
+`048_DeployWETHMorphoBlueMarketsScript` deploys three proxies, each with its own implementation
+and immutable Morpho market parameters, for the Morpho Blue markets the WETH ARM's MetaMorpho
+vault (`MORPHO_WETH_VAULT`) supplies to. The proxies are owned by the Timelock, like the WETH ARM.
+Broadcasting deploys the wrappers and prints a governance proposal. `WETH_ARM.addMarkets(address[])`
+is owner-only and the WETH ARM is Timelock-owned, so registration goes through that proposal rather
+than a Safe transaction. Fork runs simulate the proposal through the whole Governor lifecycle.
+
+The proposal has a single action, `WETH_ARM.addMarkets(address[])`, with these three proxy
+addresses from `build/deployments-1.json` (the entries without the `_IMPL` suffix):
+
+| Deployment name | Collateral | LLTV | Morpho market ID |
+| --- | --- | --- | --- |
+| `WETH_ARM_MORPHO_BLUE_WSTETH_965` | wstETH | 96.5% (`0.965e18`) | `0xb8fc70e82bc5bb53e773626fcc6a23f7eefa036918d7ef216ecfb1950a94a85e` |
+| `WETH_ARM_MORPHO_BLUE_WSTETH_945` | wstETH | 94.5% (`0.945e18`) | `0xd0e50cdac92fe2172043f5e0c36532c6369d24947e40968f34a5e8819ca9ec5d` |
+| `WETH_ARM_MORPHO_BLUE_WEETH_945` | weETH | 94.5% (`0.945e18`) | `0x37e7484d642d90f14451f1910ba4b7b8e4c3ccdd0ec28f8b2bdb35479e472ba7` |
+
+All three lend WETH and use the Adaptive Curve IRM. The wrappers' harvester is the 2/8 multisig,
+like the existing WETH ARM MetaMorpho wrapper, and their Merkle distributor is `MERKLE_DISTRIBUTOR`.
+
+`collectRewards(address[])` only accepts the harvester as caller, so for these wrappers the 2/8 submits
+it. When the signer is not the harvester, `collectRewards --arm WETH` (or `--arm USDC`) sends nothing
+and prints the transaction to submit from the harvester Safe.
+
+Submit the proposal exactly as printed. Until `make update-deployments` records its execution, fork
+runs replay it by proposal ID and stop once it is executed on-chain. If different calldata or a
+different description were submitted, the replay would create a new proposal and revert with
+`MarketAlreadySupported` once the markets are registered.
+
+After execution, verify `supportedMarkets(proxy)` for all three. Registration leaves `activeMarket`
+unchanged; the operator can then call `setActiveMarket(proxy)` to move the ARM's liquidity to one of
+these markets. This redeems the whole position in the previous market first, so it reverts if that
+market lacks liquidity. Before switching, check the `lending market liquidity shortfall` printed by
+`npx hardhat snap --arm WETH` (`max(0, position value - maxWithdraw(arm))`) is zero, and simulate
+`setActiveMarket(proxy)` from the operator account to confirm the full redemption and the allocation
+succeed.
+
 ### Governance metadata tracking
 
 If your deployment includes a governance proposal, the JSON file will initially have `proposalId: 0` and `tsGovernance: 0`. These are filled in automatically:

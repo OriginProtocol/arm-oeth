@@ -697,22 +697,25 @@ task("collectFees").setAction(async (_, __, runSuper) => {
   return runSuper();
 });
 
-subtask("collectRewards", "Collect rewards")
+subtask(
+  "collectRewards",
+  "Collect rewards. Morpho Blue wrappers only accept their harvester: if the signer is not, prints the harvester Safe transaction instead of sending",
+)
   .addParam(
     "arm",
-    "The ARM to collect rewards for: Lido or USDC",
+    "The ARM to collect rewards for: Lido, USDC or WETH",
     undefined,
     types.string,
   )
   .addOptionalParam(
     "tokens",
-    "Comma-separated reward token addresses (required for USDC)",
+    "Comma-separated reward token addresses (required for USDC and WETH)",
     undefined,
     types.string,
   )
   .addOptionalParam(
     "market",
-    "USDC Morpho wrapper address (defaults to the active market)",
+    "USDC or WETH Morpho Blue wrapper address (defaults to the active market)",
     undefined,
     types.string,
   )
