@@ -30,6 +30,23 @@ interface ILiquidityProviderARM is IERC20 {
     function lastTotalAssets() external returns (uint256 assets);
 }
 
+interface IARMBaseAssets {
+    function baseAssetConfigs(address asset)
+        external
+        view
+        returns (
+            uint128 buyPrice,
+            uint128 sellPrice,
+            uint128 buyLiquidityRemaining,
+            uint128 sellLiquidityRemaining,
+            uint128 crossPrice,
+            uint128 pendingRedeemAssets,
+            bool peggedToLiquidityAsset,
+            uint8 baseAssetDecimals,
+            address adapter
+        );
+}
+
 interface ICapManager {
     function postDepositHook(address liquidityProvider, uint256 assets) external;
 }
@@ -296,6 +313,8 @@ struct UserCooldown {
 }
 
 interface IStakedUSDe is IERC4626 {
+    function cooldownDuration() external view returns (uint24);
+
     // Errors //
     /// @notice Error emitted when the shares amount to redeem is greater than the shares balance of the owner
     error ExcessiveRedeemAmount(); // 0x63345388
@@ -323,4 +342,41 @@ interface IFeeSplitter {
     function isSupported(address asset) external view returns (bool);
 
     function addAsset(address asset, uint256 minAmount) external;
+}
+
+/// @notice Subset of Ethena's production mint/redeem V2 ABI.
+interface IEthenaMinting {
+    enum OrderType {
+        MINT,
+        REDEEM
+    }
+
+    enum SignatureType {
+        EIP712,
+        EIP1271
+    }
+
+    struct Signature {
+        SignatureType signature_type;
+        bytes signature_bytes;
+    }
+
+    struct Order {
+        string order_id;
+        OrderType order_type;
+        uint120 expiry;
+        uint128 nonce;
+        address benefactor;
+        address beneficiary;
+        address collateral_asset;
+        uint128 collateral_amount;
+        uint128 usde_amount;
+    }
+
+    error InvalidNonce(); // 0x756688fe
+
+    function redeem(Order calldata order, Signature calldata signature) external;
+    function usde() external view returns (address);
+    function hashOrder(Order calldata order) external view returns (bytes32);
+    function verifyNonce(address sender, uint128 nonce) external view returns (uint128, uint256, uint256);
 }

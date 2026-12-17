@@ -91,6 +91,7 @@ const scaleTo18 = (amount, decimals) => amount * 10n ** BigInt(18 - decimals);
  * @param {*} assets liquidity and base asset addresses. eg WETH and stETH
  * @param {*} baseDecimals decimals of the base asset. eg 18 for stETH, 6 for PYUSD
  * @param {*} liquidityDecimals decimals of the liquidity asset. eg 18 for WETH, 6 for USDC
+ * @param {*} liquidityQuoteAmount optional buy-side amount in liquidity tokens, eg 75000 USDC; defaults to amount
  */
 const getKyberPrices = async (
   amount,
@@ -100,8 +101,13 @@ const getKyberPrices = async (
   },
   baseDecimals = 18,
   liquidityDecimals = baseDecimals,
+  liquidityQuoteAmount = amount,
 ) => {
-  const liquidAmountIn = parseUnits(amount.toString(), liquidityDecimals);
+  const liquidAmountIn = parseUnits(
+    liquidityQuoteAmount.toString(),
+    liquidityDecimals,
+  );
+  const baseAmountIn = parseUnits(amount.toString(), baseDecimals);
 
   const buyQuote = await getKyberSwapQuote({
     tokenIn: assets.liquid,
@@ -117,7 +123,6 @@ const getKyberPrices = async (
 
   await sleep(800);
 
-  const baseAmountIn = parseUnits(amount.toString(), baseDecimals);
   const sellQuote = await getKyberSwapQuote({
     tokenIn: assets.base,
     tokenOut: assets.liquid,
