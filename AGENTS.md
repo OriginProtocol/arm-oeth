@@ -1,124 +1,29 @@
 # AGENTS.md
 
-This file provides guidance to coding agents working in this repository.
+Guidance for coding agents working in `originprotocol/arm-oeth`. (`CLAUDE.md` symlinks here.)
 
-## Project Overview
+## Commands
 
-Automated Redemption Manager (ARM) by Origin Protocol. Solidity smart contracts that manage swapping and liquidity provision for LST/LRT pairs using a dual-pricing AMM model with async withdrawals.
+- Build / format: `make` (`forge fmt && forge build` using Solar)
+- Static repo checks: `make check-repo` (deploy script naming/proxy-init, `DeploymentTypes.sol` alphabetical order, `deployments-*.json` schema, Solidity hygiene & custom-error selectors, doc links)
+- Tests: `make test`, `make test-unit`, `make test-fork`, `make test-smoke`, `make test-invariants`
+- Deploy / simulate: `make simulate`, `make deploy-mainnet` (requires `MAINNET_URL` in `.env`)
+- JS lint: `pnpm lint && pnpm prettier:check`
+- Dependencies: Soldeer (`foundry.toml`) for Solidity, `pnpm` (never `yarn`) for JS.
 
-**ARM Contracts:**
-- **LidoARM** - stETH/WETH on Ethereum
-- **EthenaARM** - sUSDe/USDe on Ethereum
-- **OriginARM** - OS/wS on Sonic, OETH/WETH on Ethereum
+## Compilers: Solar for build/test, solc for deployments
 
-## Build & Test Commands
-
-```bash
-make install          # foundryup + soldeer + pnpm
-make                  # forge fmt && forge build (Solar)
-make test             # All tests except Fuzzer, with --fail-fast -vvv
-make test-c-TestName  # Run specific test contract
-make test-f-funcName  # Run specific test function
-make test-unit        # Unit tests only (test/unit/**)
-make test-fork        # Fork tests only (test/fork/**)
-make test-smoke       # Smoke tests only (test/smoke/**)
-make test-invariants  # All invariant/fuzz tests
-make gas              # Gas report
-make coverage         # LCOV coverage report
-```
-
-Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check` (JS)
-
-### Compilers: Solar for build/test, solc for deployments
-
-- Build and test with **Solar** (`solar:0.3.1`, ~1s full build vs ~12s for solc). The `make` targets above already do it.
-  By hand, add `--use solar:0.3.1` to every forge command: `forge build --use solar:0.3.1`, `forge test --use solar:0.3.1 ...`.
-- Deploy and simulate with **solc 0.8.36** only (the `foundry.toml` default): `make deploy-mainnet`, `make simulate`, etc.
-  They wipe `out/` and `cache/`, rebuild with solc and check every artifact before running the script.
-- Exceptions that stay on solc 0.8.36:
-  - Medusa (EthenaARM, nightly CI only): crytic-compile under Solar is untested. The Foundry EthenaARM invariants
-    (`make test-invariant-ethena` and their CI step) run on Solar.
-  - The nightly CI run (`.github/workflows/nightly.yml`) tests everything with solc, as a safety net for tests that
-    pass wrongly under Solar.
-- CI reads the Foundry, Solar and solc versions from the `Makefile` (`FOUNDRY`, `SOLAR`, `SOLC`): bump them there
-  and nowhere else.
-- On pull requests, CI runs the fork and smoke tests on a mainnet block pinned for about a day
-  (`FORK_BLOCK_NUMBER_MAINNET`), with the RPC responses cached, and runs them again on the latest block if they
-  fail there. The nightly run always forks the latest block.
-- Smoke tests run with isolation off (`FOUNDRY_ISOLATE=false`, set by `make test-smoke`, `make test` and CI): on
-  forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode. This is independent of the compiler.
-  `make coverage`, `make gas`, `make snapshot` and `pnpm test` skip the smoke tests.
-- `out/` and `cache/` are shared by both compilers and forge reuses whatever is there. Before a hand-typed
-  `forge script` (with or without `--broadcast`), run `forge clean` and pass `--use 0.8.36`, or Solar bytecode is deployed.
+- Build and test with **Solar** (`solar:0.3.1`). The `make` targets above already pass it; by hand add `--use solar:0.3.1`.
+- Deploy and simulate with **solc 0.8.36** only (`make deploy-mainnet`, `make simulate`). They wipe `out/` and `cache/` and rebuild with solc. Before a hand-typed `forge script`, run `forge clean` and pass `--use 0.8.36` or Solar bytecode is deployed.
 - Never set `FOUNDRY_SOLC` or `DAPP_SOLC` in `.env` or the shell: they override `--use`.
-- Gas reports and `.gas-snapshot` numbers under Solar are not the gas of the deployed (solc) bytecode.
-- In tests, read the current block with `vm.getBlockTimestamp()` / `vm.getBlockNumber()` around `vm.warp`/`vm.roll`,
-  not `block.timestamp` / `block.number`. Solar treats them as constant within a function and may reuse a value read
-  earlier (even in an earlier branch): `vm.warp(block.timestamp + 100)` twice can move time only once, and a
-  `block.timestamp` saved before a warp can read the post-warp value.
-  Exception: the handlers in `test/invariants/EthenaARM` are shared with Medusa, which has no `vm.getBlockTimestamp`.
-  There, read the time with `clock.time()` (`helpers/Clock.sol`, an external call), never `block.timestamp`.
+- CI reads `FOUNDRY`, `SOLAR`, and `SOLC` from the `Makefile`: bump versions there and nowhere else.
+- Smoke tests run with `FOUNDRY_ISOLATE=false` (set by `make test-smoke`, `make test`, and CI) because script `046` runs out of gas under isolate mode. `make coverage`, `make gas`, `make snapshot`, and `pnpm test` skip smoke tests.
+- Gas reports and `.gas-snapshot` under Solar do not match deployed solc bytecode; Medusa and `.github/workflows/nightly.yml` stay on solc 0.8.36.
+- **Solar test gotcha**: around `vm.warp` / `vm.roll`, read `vm.getBlockTimestamp()` / `vm.getBlockNumber()`, not `block.timestamp` / `block.number` (Solar may treat them as constant within a function). Exception: `test/invariants/EthenaARM` handlers shared with Medusa use `clock.time()` (`helpers/Clock.sol`).
 
-## Environment Setup
+## Conventions
 
-Copy `.env.example` to `.env` and set `PROVIDER_URL` (Ethereum RPC) and `SONIC_URL` (Sonic RPC). Fork tests require these RPC endpoints.
-
-## Architecture
-
-### Contract Hierarchy
-
-`AbstractARM.sol` is the core (~1000 LOC). It implements:
-- Uniswap V2 Router compatible swap interface
-- ERC-4626-like LP interface (deposit/requestRedeem/claimRedeem with async 10-min claim delay)
-- Dual pricing: `traderate0` (buy), `traderate1` (sell), `crossPrice` (anchor). All scaled to 1e36
-- Withdrawal queue with FIFO processing
-- Performance fee collection
-- Lending market allocation (deposit excess liquidity, withdraw on demand)
-
-Concrete implementations (`LidoARM.sol`, `EthenaARM.sol`, `OriginARM.sol`) implement protocol-specific withdrawal and claim logic.
-
-### Market Adapters (`src/contracts/markets/`)
-
-`Abstract4626MarketWrapper.sol` wraps ERC-4626 lending markets (Morpho, Silo) so the ARM can deposit idle liquidity. Concrete: `MorphoMarket.sol`, `SiloMarket.sol`.
-
-### Proxy Pattern
-
-All ARMs are deployed behind `Proxy.sol` (EIP-1967) for upgradeability.
-
-### Access Control
-
-`OwnableOperable.sol` provides owner + operator roles. Owner can set prices, manage markets, upgrade. Operator can execute operational tasks.
-
-### Off-Chain Automation (`src/js/`)
-
-- **`src/js/tasks/actions/`** - Talos scheduled actions.
-- **`src/js/tasks/`** - Hardhat tasks for admin and operational jobs.
-
-**Scheduled actions (Talos):** the runner's cron/manual actions live in `src/js/tasks/actions/*.ts`, are scheduled in `migrations/seed_schedules.sql`, and are catalogued in `docs/ACTIONS.md`. When you add, remove, or change the behaviour of a scheduled action, update `docs/ACTIONS.md` in the same change.
-
-## Deployment
-
-Deployment scripts are in `script/deploy/` organized by chain (`mainnet/`, `sonic/`). `DeployManager.sol` orchestrates execution based on chain ID.
-
-```bash
-make deploy              # Mainnet with verification
-make deploy-sonic        # Sonic chain
-make simulate-deploys    # Dry run mainnet
-make simulate-sonic-deploys  # Dry run Sonic
-```
-
-## Key Conventions
-
-- Solidity 0.8.23, optimizer enabled (200 runs)
-- Prices are always scaled to 1e36 (`PRICE_SCALE`)
-- Fee scale is 10,000 = 100% (`FEE_SCALE`)
-- `token0` = swap input (bought by ARM), `token1` = swap output (sold by ARM)
-- `baseAsset` = the asset being redeemed (e.g., stETH), `liquidityAsset` = the LP/quote asset (e.g., WETH)
-- Test base class: `test/Base.sol` with standard accounts (alice, bob, charlie) and shared setup
-- Dependencies managed by Soldeer (not npm) for Solidity libs
-- Prefer flat structure with early returns over deeply nested if/else blocks
-- When writing NatSpec for scaled or non-obvious numeric parameters, include concrete examples.
-  For example: `10,000 = 100% fee`, `500 = 5% fee`, `1e18 = 100% buffer`, `0.1e18 = 10% buffer`.
-- When adding custom errors under `src/contracts`, include the 4-byte selector in an inline comment next to
-  the declaration, for example `error SomeError(); // 0x12345678`. Compute selectors from canonical ABI
-  signatures, using the ABI type for enums (for example, `uint8`).
+- **Scheduled actions (Talos)**: cron/manual actions live in `src/js/tasks/actions/*.ts`, are scheduled in `migrations/seed_schedules.sql`, and are catalogued in `docs/ACTIONS.md`. Update `docs/ACTIONS.md` in the same change when adding, removing, or changing a scheduled action.
+- Prefer flat structure with early returns over deeply nested `if/else` blocks.
+- When writing NatSpec for scaled or non-obvious numeric parameters, include concrete examples (e.g., `10,000 = 100% fee`, `500 = 5% fee`, `1e18 = 100% buffer`, `0.1e18 = 10% buffer`).
+- Custom errors under `src/contracts` must include their canonical 4-byte ABI selector comment (`error SomeError(); // 0x12345678`, using ABI types like `uint8` for enums) — enforced by `make check-repo`.

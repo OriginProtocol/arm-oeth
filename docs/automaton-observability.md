@@ -1,6 +1,6 @@
 # Automaton observability cookbook
 
-How to answer operational questions about the [Automaton](../cron/README.md) using Loki + Grafana. The same schema is emitted by the sibling Automaton in `origin-dollar` — swap `app="arm-oeth"` for `app="origin-dollar"` and every query below works there too.
+How to answer operational questions about the [Automaton](../README.md#automated-actions-talos) using Loki + Grafana. The same schema is emitted by the sibling Automaton in `origin-dollar` — swap `app="arm-oeth"` for `app="origin-dollar"` and every query below works there too.
 
 ## Event model
 
