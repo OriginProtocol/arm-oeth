@@ -31,13 +31,12 @@ contract $047_DeployOpenUSDAdapterScript is AbstractDeployScript("047_DeployOpen
     ///      credited nor returned, so the adapter refuses to submit less.
     uint256 internal constant BRIDGE_MIN_SUBMIT = 1e6;
 
-    /// @dev 0.999e36 = Open USD valued at 0.999 USDC in totalAssets(), i.e. 1 USDC less the 0.1% Bridge fee, so
-    ///      redeeming through Bridge does not reduce totalAssets().
-    uint256 internal constant CROSS_PRICE = 0.999e36;
+    /// @dev 1e36 values 1 Open USD at 1 USDC. The Bridge fee is realized when the ARM claims USDC.
+    uint256 internal constant CROSS_PRICE = 1e36;
     /// @dev 0.998e36 = ARM pays 0.998 USDC per Open USD bought from traders (must stay below cross).
     uint256 internal constant BUY_PRICE = 0.998e36;
-    /// @dev 1e36 = ARM charges 1 USDC per Open USD sold to traders (must stay at/above cross).
-    uint256 internal constant SELL_PRICE = 1e36;
+    /// @dev 1.01e36 = ARM charges 1.01 USDC per Open USD, 100 bps above parity.
+    uint256 internal constant SELL_PRICE = 1.01e36;
 
     function _execute() internal override {
         address usdcARM = resolver.resolve("USDC_ARM");
