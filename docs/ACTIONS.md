@@ -66,6 +66,28 @@ deltas; the ARM contract determines the actual amount allocated.
 The allocation actions also accept an optional `--max-gas-price` in gwei. It
 defaults to `5` for Lido, Ethena, USDC, and WETH, and `500` for OETH.
 
+The following Ethereum actions accept `--max-gas-price` in whole gwei. The
+ceiling applies to the initial transaction and Talos nonce-queue replacements.
+The runner's Ethereum cap (`NONCE_QUEUE_MAX_GAS_PRICE_GWEI_CHAIN_1`) takes
+precedence when it is lower. Use whole gwei for the runner cap. An unset value or
+`0` leaves the action cap in effect, and fractional or invalid values fail the
+action before submission. If the estimated price exceeds the ceiling before
+submission, the action logs the skip.
+
+| Actions | Default (gwei) |
+| --- | ---: |
+| `autoRequestLidoWithdraw`, `autoClaimLidoWithdraw`, `collectLidoFees` | 5 |
+| `autoRequestEthenaWithdraw`, `collectEthenaFees` | 5 |
+| `autoClaimEthenaWithdraw`, `autoRequestUSDCWithdraw`, `autoClaimUSDCWithdraw` | 10 |
+| `collectUSDCFees`, `collectWETHFees` | 5 |
+| `autoRequestWETHLidoWithdraw`, `autoClaimWETHLidoWithdraw`, `autoRequestWETHEtherFiWithdraw`, `autoClaimWETHEtherFiWithdraw` | 5 |
+| `setPricesLido`, `setPricesEthena`, `setPricesUSDCPYUSD`, `setPricesUSDCUSDG`, `setPricesWETH` | 30 |
+| `setARMBufferAction --arm ethena` | 50 |
+| `setLiquidityProviderCapsAction --arm usdc` | 30 |
+
+The two manual actions accept an explicit `--max-gas-price` for any supported
+ARM. Their defaults apply only to the ARM listed above.
+
 Fee collection: the `collect*Fees` actions call `collectFees()`, which pays the ARM's `feeCollector`. For the Lido, WETH, Ethena and USDC ARMs that is the Origin FeeSplitter (`0xbbE5…0464`), which `feeSplitterDistribute` forwards to the OGN buyback.
 
 ## Lido ARM — mainnet
@@ -132,4 +154,5 @@ command before each run (see notes in `seed_schedules.sql`).
 | `setLiquidityProviderCapsAction` | Set liquidity-provider caps (`--arm`, `--accounts`, `--cap`)                         |
 | `setTotalAssetsCapAction`        | Set the total-assets cap (`--arm`, `--cap`)                                          |
 
-The shared `pause` command also accepts `--arm etherfi` for the retired standalone proxy.
+The shared `pause`, `setARMBufferAction`, and `setLiquidityProviderCapsAction`
+commands also accept `--arm etherfi` for the retired standalone proxy.

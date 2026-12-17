@@ -8,6 +8,7 @@ action({
   name: "setLiquidityProviderCapsAction",
   description: "Set Liquidity Provider Caps - Mainnet",
   chains: [1],
+  maxGasPrice: { gwei: 30, arm: "USDC" },
   params: (t) =>
     t
       .addParam(

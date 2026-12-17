@@ -9,6 +9,7 @@ action({
   name: "collectUSDCFees",
   description: "Collect fees from USDC ARM",
   chains: [1],
+  maxGasPrice: 5,
   run: async ({ signer, log }) => {
     const arm = new ethers.Contract(mainnet.usdcARM, multiAssetARMAbi, signer);
 

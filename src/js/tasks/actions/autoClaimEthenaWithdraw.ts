@@ -10,6 +10,7 @@ action({
   name: "autoClaimEthenaWithdraw",
   description: "Claim Ethena withdrawals from Ethena ARM",
   chains: [1],
+  maxGasPrice: 10,
   run: async ({ signer, log }) => {
     const arm = new ethers.Contract(mainnet.ethenaARM, ethenaARMAbi, signer);
 

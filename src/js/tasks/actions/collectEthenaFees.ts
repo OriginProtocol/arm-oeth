@@ -9,6 +9,7 @@ action({
   name: "collectEthenaFees",
   description: "Collect fees from Ethena ARM",
   chains: [1],
+  maxGasPrice: 5,
   run: async ({ signer, log }) => {
     const arm = new ethers.Contract(mainnet.ethenaARM, ethenaARMAbi, signer);
 

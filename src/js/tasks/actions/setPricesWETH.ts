@@ -35,6 +35,7 @@ action({
   talosOnly: true,
   description: "Set prices for WETH ARM",
   chains: [1],
+  maxGasPrice: 30,
   params: (t) =>
     t
       .addOptionalParam(

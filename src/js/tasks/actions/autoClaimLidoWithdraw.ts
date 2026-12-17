@@ -12,6 +12,7 @@ action({
   name: "autoClaimLidoWithdraw",
   description: "Claim Lido withdrawals from Lido ARM",
   chains: [1],
+  maxGasPrice: 5,
   params: (t) =>
     t
       .addOptionalParam(

@@ -8,6 +8,7 @@ action({
   name: "setARMBufferAction",
   description: "Set ARM Buffer - Mainnet",
   chains: [1],
+  maxGasPrice: { gwei: 50, arm: "Ethena" },
   params: (t) =>
     t
       .addParam(
