@@ -10,8 +10,21 @@ bin/
 broadcast
 logs
 
-# Dotenv file
+# Dotenv & secret files
 .env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+*secret*
+*credential*
+
+# Review scratch artifacts & Python bytecode
+notes-review.md
+__pycache__/
+*.pyc
 
 # npm
 node_modules
