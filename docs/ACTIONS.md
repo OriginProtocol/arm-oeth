@@ -93,6 +93,35 @@ the EtherFi pricing profile and Kyber for `EETH,WEETH`. It processes all four
 bases unless `--bases` is supplied. Explicit price, liquidity, aggregator,
 range, tolerance, and quote-amount flags apply to every selected base.
 
+Enable WETH ladder pricing with `--tranche true`. The Lido and Ether.fi
+schedules can each set their own flags. For a mixed run, prefix any of the
+following flags with `lido-` or `etherfi-` to override the shared value for
+that pair of bases. For example, `--lido-tranche-pct 20` sets a separate 20%
+cap for each of stETH and wstETH.
+
+| Shared flag          | Default              | Meaning                                                 |
+| -------------------- | -------------------- | ------------------------------------------------------- |
+| `--ladder`           | `50:2.5,70:3.5,85:5` | Minimum discount in bps at each utilisation percentage  |
+| `--ladder-step`      | 0.25                 | Discount rounding step in bps                           |
+| `--tranche-pct`      | 35                   | Percentage of available WETH per base                   |
+| `--tranche-step`     | 1                    | Rounding step in WETH                                   |
+| `--tranche-min`      | 1                    | Minimum cap in WETH, limited by available WETH          |
+| `--min-quote-amount` | 1                    | Minimum DEX quote in WETH, even when the cap is smaller |
+| `--cap-tolerance`    | 0.25                 | Refresh when consumption exceeds 25% or the cap shrinks |
+
+All four bases share WETH liquidity and use the same block for utilisation.
+The caps can add up to more than the available WETH. As with USDC, tranche
+mode replaces `--amount` and `--buy-amount`. The adapter converts the WETH quote
+to base units for the sell direction. The lower of the ladder ceiling and
+`--max-buy-price` applies to automatic pricing. An explicit buy/sell price pair
+bypasses automatic pricing and retains the tranche cap.
+
+```sh
+TALOS_RUNNER=true pnpm hardhat setPricesWETH --network mainnet --tranche true --dryrun true \
+  --lido-ladder '50:1,70:2,85:3' --lido-tranche-pct 20 \
+  --etherfi-ladder '50:2,70:3,85:5' --etherfi-tranche-pct 15
+```
+
 Every `allocate*` action accepts an optional `--threshold` in the ARM's
 liquidity asset and defaults to: Lido `100 WETH`, Ethena
 `30,000 USDe`, USDC `15,000 USDC`, WETH `100 WETH`, OETH `100 WETH`. The threshold skips small liquidity
