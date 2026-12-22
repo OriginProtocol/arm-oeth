@@ -118,7 +118,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MAINNET_URL: ${{ secrets.MAINNET_URL }}
-      # Isolation off: on forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode.
+      # Isolation off: on forge 1.10.1 and later, the deployment of script 046 runs out of gas under isolate mode.
       FOUNDRY_ISOLATE: 'false'
     steps:
       - *checkout
