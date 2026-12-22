@@ -21,7 +21,7 @@ SOLC            := 0.8.36
 
 # Foundry release used by `make install` and by CI. CI reads FOUNDRY, SOLAR and SOLC from this file
 # (.github/actions/setup), so this is the only place to bump them.
-FOUNDRY         := v1.10.1
+FOUNDRY         := v1.11.0
 
 # FOUNDRY_SOLC / DAPP_SOLC from the shell or .env override `--use`, so never pass them to forge.
 unexport FOUNDRY_SOLC FOUNDRY_SOLC_VERSION DAPP_SOLC DAPP_SOLC_VERSION
@@ -106,7 +106,7 @@ test-unit:
 test-fork:
 	FOUNDRY_MATCH_PATH='test/fork/**' $(MAKE) test-base
 
-# Isolation off: on forge 1.10.1 the deployment of script 046 runs out of gas under isolate mode.
+# Isolation off: on forge 1.10.1 and later, the deployment of script 046 runs out of gas under isolate mode.
 test-smoke:
 	$(call fresh-out,$(SOLAR))
 	forge build --use $(SOLAR)

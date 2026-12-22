@@ -255,6 +255,34 @@ assert.strictEqual(
   "an automatic quote amount should use the smallest reserve or price liquidity limit",
 );
 
+const usdcQuote = {
+  minQuoteAmount: 1_000,
+  liquidityAssets: parseUnits("5000", 6),
+  baseAssetReserve: parseUnits("5000", 18),
+  buyLiquidity: MAX_SWAP_LIQUIDITY,
+  sellLiquidity: MAX_SWAP_LIQUIDITY,
+  liquidityDecimals: 6,
+  baseDecimals: 18,
+};
+
+for (const [overrides, expected] of [
+  [{ liquidityAssets: parseUnits("500", 6) }, "1000.0"],
+  [{ baseAssetReserve: 0n }, "1000.0"],
+  [{ baseAssetReserve: parseUnits("123.456789123456789", 18) }, "1000.0"],
+  [{ baseAssetReserve: parseUnits("1234.567890123456789", 18) }, "1234.56789"],
+  [{ minQuoteAmount: 250, baseAssetReserve: 0n }, "250.0"],
+  [{ amount: 25, baseAssetReserve: 0n }, "25"],
+]) {
+  const quoteSize = resolveDexQuoteAmount({ ...usdcQuote, ...overrides });
+  assert.strictEqual(quoteSize, expected);
+  assert(parseUnits(quoteSize, 6) > 0n);
+  assert(parseUnits(quoteSize, 18) > 0n);
+}
+assert.throws(
+  () => resolveDexQuoteAmount({ ...usdcQuote, minQuoteAmount: 0 }),
+  /--min-quote-amount must be positive/,
+);
+
 const currentBuyPrice = parseUnits("0.99985", 36);
 const cappedBuyPrice = parseUnits("0.99986", 36);
 const currentSellPrice = parseUnits("1.00015", 36);

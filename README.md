@@ -4,7 +4,7 @@ Origin Protocol's Automated Redemption Manager (ARM) contracts provide dual-pric
 
 1. [Lido ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/steth-arm) — stETH / WETH (Ethereum)
 2. [Ethena ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/susde-arm) — sUSDe / USDe (Ethereum)
-3. USDC ARM — PYUSD and USDG / USDC (Ethereum)
+3. USDC ARM — PYUSD and USDG / USDC (Ethereum). The [Ethena adapters](docs/ETHENA_USDC_ADAPTERS.md) support USDe redemptions into USDC and sUSDe withdrawals into USDe, including zero-day withdrawals. Activation requires deployment and Ethena whitelisting.
 4. WETH ARM — stETH, wstETH, eETH, and weETH / WETH (Ethereum)
 
 Deployed addresses: [ARM Registry](https://docs.originprotocol.com/registry/contracts/arm-registry) and [`build/deployments-1.json`](./build/deployments-1.json).
