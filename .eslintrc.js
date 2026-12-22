@@ -12,6 +12,7 @@ module.exports = {
     sourceType: "module",
   },
   globals: {
+    AggregateError: "readonly",
     hre: "readable",
     ethers: "readable",
   },

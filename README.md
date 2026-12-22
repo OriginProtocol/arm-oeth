@@ -4,7 +4,7 @@ ARM implementations in this repository include:
 
 1. [Lido ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/steth-arm) on Ethereum with stETH as the base asset and WETH as the liquidity asset.
 2. [Ethena ARM](https://docs.originprotocol.com/automated-redemption-manager-arm/susde-arm) on Ethereum with sUSDe as the base asset and USDe as the liquidity asset.
-3. USDC ARM on Ethereum with PYUSD and USDG as base assets and USDC as the liquidity asset.
+3. USDC ARM on Ethereum with PYUSD and USDG as base assets and USDC as the liquidity asset. New [Ethena adapters](docs/ETHENA_USDC_ADAPTERS.md) add USDe redemption into USDC and sUSDe withdrawals into USDe, including zero-day sUSDe withdrawals; activation requires deployment and Ethena whitelisting.
 4. WETH ARM on Ethereum with stETH, wstETH, eETH and weETH as base assets and WETH as the liquidity asset.
 5. [OS ARM](https://docs.originprotocol.com/os-arm) on Sonic with OS as the base asset and wS as the liquidity asset.
 
@@ -271,6 +271,7 @@ make deploy-mainnet
 ```
 
 ## Contract Verification
+
 ## Contract Verification
 
 If the verification doesn't work with the deployment, it can be done separately with forge `verify-contract`.
