@@ -241,6 +241,22 @@
       "name": "USDC_ARM_USDG_ADAPTER"
     },
     {
+      "implementation": "0x6169e6d5315Bf06C7493A641D9Beb33D77f09610",
+      "name": "USDC_ARM_USDE_ADAPTER"
+    },
+    {
+      "implementation": "0xe1962C9d212f694FFD0C954CDFB7e295C0d427A8",
+      "name": "USDC_ARM_USDE_ADAPTER_IMPL"
+    },
+    {
+      "implementation": "0xeF9c7c77E5C8126cB7Db80aF13642cee9368b831",
+      "name": "USDC_ARM_SUSDE_ADAPTER"
+    },
+    {
+      "implementation": "0xaC6B40f5a252EC2356e6cF94C0FCE073128154cA",
+      "name": "USDC_ARM_SUSDE_ADAPTER_IMPL"
+    },
+    {
       "implementation": "0xe192824f42ae3D643ac867774b45E8d233d86c72",
       "name": "MORPHO_MARKET_WETH_ARM"
     },
@@ -561,6 +577,12 @@
       "proposalId": 16830665457467230835228536371897314097359476237432752504479434747631048340279,
       "tsDeployment": 1796656583,
       "tsGovernance": 1797254975
+    },
+    {
+      "name": "045_DeployUSDCEthenaAdaptersScript",
+      "proposalId": 1,
+      "tsDeployment": 1797912923,
+      "tsGovernance": 0
     },
     {
       "name": "046_DeployUSDCMorphoBlueMarketsScript",
