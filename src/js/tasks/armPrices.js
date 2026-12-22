@@ -52,6 +52,7 @@ const scaleTo18 = (value, decimals) => value * 10n ** BigInt(18 - decimals);
  * wrapped - adjust market prices by the adapter conversion rate
  * liquidityQuoteAmount - optional DEX buy-side amount in liquidity-token units; amount remains the base-token sell-side amount
  * minQuoteAmount - optional floor in token units for automatically sized two-sided quotes
+ * restoreBuyCap - explicitly reopen unlimited buys once, retaining the remaining sell cap unless specified
  * buyCapToleranceBps - optional, share of the buy liquidity limit (2500 = 25%) that must be consumed before the limit alone triggers an update
  * @returns
  */
@@ -121,6 +122,7 @@ const setPrices = async (options) => {
   let targetSellPrice;
   let offsetSellSpread;
   let buyPriceWasCappedAtMax = false;
+  let aboveLadderCeiling = false;
   let sellPriceWasFlooredAtMin = false;
   // 2. If no buy/sell prices are provided, calculate them using midPrice/1Inch/Curve
   if (!buyPrice && !sellPrice && (midPrice || curve || inch || kyber)) {
@@ -318,6 +320,11 @@ const setPrices = async (options) => {
     }
 
     // 2.3 Adjust target buy price based on min/max limits
+    // The ladder can tighten while the DEX target is already below it.
+    // In that case the target needs no clamping, but the live price still does.
+    aboveLadderCeiling =
+      options.buyCapToleranceBps !== undefined &&
+      exceedsMaxBuyPrice(currentBuyPrice, maxBuyPrice);
     buyPriceWasCappedAtMax = exceedsMaxBuyPrice(targetBuyPrice, maxBuyPrice);
     targetBuyPrice = rangeBuyPrice(targetBuyPrice, minBuyPrice, maxBuyPrice);
 
@@ -396,12 +403,18 @@ const setPrices = async (options) => {
   log(`tolerance          : ${formatUnits(toleranceScaled, 32)} basis points`);
 
   const targetBuyAmount = parseSwapCap(buyAmount, liquidityDecimals);
-  const targetSellAmount = parseSwapCap(sellAmount, baseDecimals);
+  const targetSellAmount =
+    options.restoreBuyCap && sellAmount === undefined
+      ? config.sellLiquidityRemaining
+      : parseSwapCap(sellAmount, baseDecimals);
   const swapCapsChanged = haveSwapCapsChanged(
     baseContext,
     targetBuyAmount,
     targetSellAmount,
-    { buyCapToleranceBps: options.buyCapToleranceBps },
+    {
+      buyCapToleranceBps: options.buyCapToleranceBps,
+      restoreBuyCap: options.restoreBuyCap,
+    },
   );
   if (baseContext.version === "multiBase") {
     log(`current buy amount : ${config.buyLiquidityRemaining}`);
@@ -413,6 +426,7 @@ const setPrices = async (options) => {
   // decide if rates need to be updated
   if (
     shouldUpdatePrices({
+      aboveLadderCeiling,
       diffSellPrice,
       diffBuyPrice,
       toleranceScaled,

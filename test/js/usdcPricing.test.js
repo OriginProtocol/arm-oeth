@@ -1,9 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const fs = require("node:fs");
-const path = require("node:path");
-const Module = require("node:module");
-const ts = require("typescript");
+const loadWith = require("./loadWith");
 const ethers = require("ethers");
 const { parseUnits, formatUnits } = ethers;
 const { mainnet } = require("../../src/js/utils/addresses");
@@ -203,31 +200,6 @@ test("base decimals fall back to the token at the pinned block when absent from 
   assert.equal(result.amount, "75000.0");
   assert.equal(calls.filter((call) => call.method === "decimals").length, 2);
 });
-
-// Load the real action/core pricing code with chain and DEX boundaries replaced.
-// No tasks are registered globally, and no network requests or transactions are sent.
-const loadWith = (relativePath, mocks) => {
-  const filename = path.resolve(__dirname, relativePath);
-  const mod = new Module(filename, module);
-  mod.filename = filename;
-  mod.paths = Module._nodeModulePaths(path.dirname(filename));
-  const requireOriginal = mod.require.bind(mod);
-  mod.require = (name) =>
-    Object.hasOwn(mocks, name) ? mocks[name] : requireOriginal(name);
-  const source = fs.readFileSync(filename, "utf8");
-  mod._compile(
-    filename.endsWith(".ts")
-      ? ts.transpileModule(source, {
-          compilerOptions: {
-            module: ts.ModuleKind.CommonJS,
-            target: ts.ScriptTarget.ES2022,
-          },
-        }).outputText
-      : source,
-    filename,
-  );
-  return mod.exports;
-};
 
 const actionFixture = (base, setup = {}) => {
   const f = fixture(base, { liquid: setup.liquid, rate: setup.rate });

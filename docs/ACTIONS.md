@@ -88,10 +88,52 @@ effective buy ceiling (the lower of the ladder price and `--max-buy-price`) is
 below `--min-buy-price`. Ladder discounts do not automatically include Ethena
 RFQ fees. Chain reads for each pricing run use one pinned block.
 
+In automatic tranche mode on Ethena, USDC and WETH, a current buy price above
+the effective ceiling triggers an update even if the DEX target is already
+below that ceiling and the price difference is within tolerance.
+
 `setPricesWETH` uses the Lido pricing profile and 1Inch for `STETH,WSTETH`, and
 the EtherFi pricing profile and Kyber for `EETH,WEETH`. It processes all four
 bases unless `--bases` is supplied. Explicit price, liquidity, aggregator,
 range, tolerance, and quote-amount flags apply to every selected base.
+
+Enable WETH ladder pricing with `--tranche true`. The Lido and Ether.fi
+schedules can each set their own flags. For a mixed run, prefix any of the
+following flags with `lido-` or `etherfi-` to override the shared value for
+that pair of bases. For example, `--lido-tranche-pct 20` sets a separate 20%
+cap for each of stETH and wstETH.
+
+| Shared flag          | Default              | Meaning                                                 |
+| -------------------- | -------------------- | ------------------------------------------------------- |
+| `--ladder`           | `50:2.5,70:3.5,85:5` | Minimum discount in bps at each utilisation percentage  |
+| `--ladder-step`      | 0.25                 | Discount rounding step in bps                           |
+| `--tranche-pct`      | 35                   | Percentage of available WETH per base                   |
+| `--tranche-step`     | 1                    | Rounding step in WETH                                   |
+| `--tranche-min`      | 1                    | Minimum cap in WETH, limited by available WETH          |
+| `--min-quote-amount` | 1                    | Minimum DEX quote in WETH, even when the cap is smaller |
+| `--cap-tolerance`    | 0.25                 | Refresh when consumption exceeds 25% or the cap shrinks |
+
+All four bases share WETH liquidity and use the same block for utilisation.
+The caps can add up to more than the available WETH. As with USDC, tranche
+mode replaces `--amount` and `--buy-amount`. The adapter converts the WETH quote
+to base units for the sell direction. The lower of the ladder ceiling and
+`--max-buy-price` applies to automatic pricing. An explicit buy/sell price pair
+bypasses automatic pricing and retains the tranche cap.
+
+```sh
+TALOS_RUNNER=true pnpm hardhat setPricesWETH --network mainnet --tranche true --dryrun true \
+  --lido-ladder '50:1,70:2,85:3' --lido-tranche-pct 20 \
+  --etherfi-ladder '50:2,70:3,85:5' --etherfi-tranche-pct 15
+```
+
+To leave WETH tranche mode, remove `--tranche true` from the schedule and run
+the non-tranche command **once** with `--restore-buy-cap true` for the affected
+bases. Keep the normal quote size (for example, `--amount 30`) and pricing
+settings. This restores unlimited buys even if prices are unchanged and
+preserves the remaining sell cap unless you supply `--sell-amount`. Omit
+`--buy-amount` for this run. Do not leave the reset flag on the schedule.
+Swaps decrement even an unlimited cap, so routine runs ignore that difference
+and removing `--tranche true` alone can leave a consumed cap in place.
 
 Every `allocate*` action accepts an optional `--threshold` in the ARM's
 liquidity asset and defaults to: Lido `100 WETH`, Ethena
