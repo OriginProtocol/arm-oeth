@@ -55,7 +55,8 @@ const resolveDexQuoteAmount = ({
 };
 
 /**
- * Unlimited target caps never trigger an update by themselves, even after swaps.
+ * Swaps decrement unlimited caps too. Only compare an unlimited buy target
+ * when the operator explicitly requests a one-time reset.
  * Finite caps use strict comparison unless `buyCapToleranceBps` is set (2500 =
  * 25%): the buy cap then refreshes when the tranche shrinks or consumption
  * exceeds the tolerance. Finite sell caps always use strict comparison.
@@ -64,13 +65,13 @@ const haveSwapCapsChanged = (
   baseContext,
   buyAmount,
   sellAmount,
-  { buyCapToleranceBps } = {},
+  { buyCapToleranceBps, restoreBuyCap = false } = {},
 ) => {
   if (baseContext.version !== "multiBase") return false;
   const { buyLiquidityRemaining, sellLiquidityRemaining } = baseContext.config;
 
   const buyChanged =
-    buyAmount !== MAX_SWAP_LIQUIDITY &&
+    (buyAmount !== MAX_SWAP_LIQUIDITY || restoreBuyCap) &&
     (buyCapToleranceBps === undefined || buyCapToleranceBps === null
       ? buyAmount !== buyLiquidityRemaining
       : shouldRefreshBuyCap({
@@ -98,12 +99,13 @@ const shouldUpdatePrices = ({
   diffSellPrice,
   diffBuyPrice,
   toleranceScaled,
+  aboveLadderCeiling = false,
   buyPriceWasCappedAtMax,
   sellPriceWasFlooredAtMin,
   swapCapsChanged,
 }) => {
   const boundedPriceChanged =
-    (buyPriceWasCappedAtMax && diffBuyPrice > 0n) ||
+    ((buyPriceWasCappedAtMax || aboveLadderCeiling) && diffBuyPrice > 0n) ||
     (sellPriceWasFlooredAtMin && diffSellPrice > 0n);
 
   return (

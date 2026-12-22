@@ -199,6 +199,12 @@ action({
         types.boolean,
       )
       .addOptionalParam(
+        "restoreBuyCap",
+        "Restore unlimited buys once when leaving tranche mode, even if prices are unchanged.",
+        false,
+        types.boolean,
+      )
+      .addOptionalParam(
         "dryrun",
         "Log prices without submitting transactions.",
         false,
@@ -232,6 +238,12 @@ action({
     }
     if (bases.length === 0) {
       throw new Error("At least one WETH ARM base asset is required");
+    }
+
+    if (args.restoreBuyCap && (args.tranche || args.buyAmount !== undefined)) {
+      throw new Error(
+        "--restore-buy-cap cannot be combined with --tranche true or --buy-amount",
+      );
     }
 
     const aggregatorOverridden =
@@ -297,6 +309,7 @@ action({
           amount: tranche?.amount ?? args.amount,
           liquidityQuoteAmount: tranche?.liquidityQuoteAmount,
           buyCapToleranceBps: params?.buyCapToleranceBps,
+          restoreBuyCap: args.restoreBuyCap,
           dryrun: args.dryrun,
           tolerance: args.tolerance ?? defaults.tolerance,
           fee: args.fee,

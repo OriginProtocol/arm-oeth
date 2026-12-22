@@ -88,6 +88,10 @@ effective buy ceiling (the lower of the ladder price and `--max-buy-price`) is
 below `--min-buy-price`. Ladder discounts do not automatically include Ethena
 RFQ fees. Chain reads for each pricing run use one pinned block.
 
+In automatic tranche mode on Ethena, USDC and WETH, a current buy price above
+the effective ceiling triggers an update even if the DEX target is already
+below that ceiling and the price difference is within tolerance.
+
 `setPricesWETH` uses the Lido pricing profile and 1Inch for `STETH,WSTETH`, and
 the EtherFi pricing profile and Kyber for `EETH,WEETH`. It processes all four
 bases unless `--bases` is supplied. Explicit price, liquidity, aggregator,
@@ -121,6 +125,15 @@ TALOS_RUNNER=true pnpm hardhat setPricesWETH --network mainnet --tranche true --
   --lido-ladder '50:1,70:2,85:3' --lido-tranche-pct 20 \
   --etherfi-ladder '50:2,70:3,85:5' --etherfi-tranche-pct 15
 ```
+
+To leave WETH tranche mode, remove `--tranche true` from the schedule and run
+the non-tranche command **once** with `--restore-buy-cap true` for the affected
+bases. Keep the normal quote size (for example, `--amount 30`) and pricing
+settings. This restores unlimited buys even if prices are unchanged and
+preserves the remaining sell cap unless you supply `--sell-amount`. Omit
+`--buy-amount` for this run. Do not leave the reset flag on the schedule.
+Swaps decrement even an unlimited cap, so routine runs ignore that difference
+and removing `--tranche true` alone can leave a consumed cap in place.
 
 Every `allocate*` action accepts an optional `--threshold` in the ARM's
 liquidity asset and defaults to: Lido `100 WETH`, Ethena
