@@ -73,7 +73,7 @@ contract $048_DeployWETHMorphoBlueMarketsScript is AbstractDeployScript("048_Dep
         require(Proxy(payable(wethARM)).owner() == Mainnet.TIMELOCK, "Unexpected WETH ARM owner");
 
         govProposal.setDescription(
-            "Add direct Morpho Blue markets to the WETH ARM\n\n"
+            "Add direct Morpho Blue markets to the WETH ARM (resubmission)\n\n"
             "The WETH ARM lends its idle WETH through a MetaMorpho vault that supplies to three Morpho Blue markets: "
             "wstETH/WETH 96.5% LLTV, wstETH/WETH 94.5% LLTV and weETH/WETH 94.5% LLTV. "
             "This proposal registers a direct wrapper for each of these markets as a supported WETH ARM lending "
