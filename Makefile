@@ -168,15 +168,15 @@ snapshot:
 # Deployments always rebuild from scratch with solc $(SOLC), never Solar (see COMPILERS above).
 deploy-mainnet:
 	$(build-solc)
-	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(MAINNET_URL) $(DEPLOY_BASE) --verify -vvvv
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url "$(MAINNET_URL)" $(DEPLOY_BASE) --verify -vvvv
 
 deploy-local:
 	$(build-solc)
-	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(LOCAL_URL) $(DEPLOY_BASE) -vvvv
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url "$(LOCAL_URL)" $(DEPLOY_BASE) -vvvv
 
 deploy-testnet:
 	$(build-solc)
-	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(TESTNET_URL) --broadcast --slow --unlocked -vvvv
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url "$(TESTNET_URL)" --broadcast --slow --unlocked -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                 SIMULATE                                     ║
@@ -185,7 +185,7 @@ deploy-testnet:
 # Simulate deployment on a fork of mainnet
 simulate:
 	$(build-solc)
-	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url $(MAINNET_URL) -vvvv
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url "$(MAINNET_URL)" -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                            UPDATE DEPLOYMENTS                                ║
@@ -195,7 +195,7 @@ simulate:
 update-deployments:
 	$(call fresh-out,$(SOLAR))
 	forge build --use $(SOLAR)
-	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url $(MAINNET_URL) -vvvv
+	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url "$(MAINNET_URL)" -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  VERIFY                                      ║
