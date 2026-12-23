@@ -37,8 +37,9 @@ At a minimum, set:
 | Variable | Purpose |
 |----------|---------|
 | `MAINNET_URL` | Ethereum RPC endpoint (required for fork tests, smoke tests, simulation, and mainnet deploys) |
+| `BASE_URL` | Base RPC endpoint (required for Base fork tests, smoke tests, simulation, and Base deploys) |
 | `DEPLOYER_ADDRESS` | Address corresponding to your deployer private key |
-| `ETHERSCAN_API_KEY` | Needed for contract verification on mainnet (`--verify` flag) |
+| `ETHERSCAN_API_KEY` | Needed for contract verification on mainnet and Base (`--verify` flag) |
 
 ### Import your deployer key
 
@@ -66,6 +67,11 @@ All three identifiers **must match exactly** — if they drift, the script will 
 
 Place the file in the correct network folder:
 - Ethereum Mainnet → `script/deploy/mainnet/`
+- Base → `script/deploy/base/`
+
+Names must be unique across both folders: DeployManager cannot load a script whose file name exists twice.
+
+To add another network, see [ADDING_A_NETWORK.md](../../docs/ADDING_A_NETWORK.md).
 
 ### Minimal template
 
@@ -118,7 +124,7 @@ contract $017_UpgradeLidoARM is AbstractDeployScript("017_UpgradeLidoARM") {
 | `govProposal.setDescription(...)` | `_buildGovernanceProposal()` | Set the on-chain proposal description |
 | `govProposal.action(target, sig, data)` | `_buildGovernanceProposal()` | Add a governance action |
 
-See [`mainnet/000_Example.s.sol`](./mainnet/000_Example.s.sol) for a fully-commented reference template.
+See [`mainnet/000_Example.s.sol`](./mainnet/000_Example.s.sol) for a fully-commented reference template, and [`base/000_ExampleBase.s.sol`](./base/000_ExampleBase.s.sol) for what differs on Base.
 
 ---
 
@@ -142,9 +148,12 @@ What to look for:
 ```bash
 # Mainnet simulation
 make simulate
+
+# Base simulation
+make simulate NETWORK=base
 ```
 
-Simulation runs the full deployment pipeline on a fork using `vm.prank` instead of `vm.broadcast`. No real transactions are sent. Governance proposals are simulated through the entire Governor lifecycle (propose → vote → queue → execute).
+Simulation runs the full deployment pipeline on a fork using `vm.prank` instead of `vm.broadcast`. No real transactions are sent. Governance proposals are simulated through the entire Governor lifecycle (propose → vote → queue → execute), or through the timelock on Base (schedule → wait → execute).
 
 This is identical to a real deployment except nothing goes on-chain. Check the logs for errors before proceeding.
 
@@ -155,13 +164,17 @@ This is identical to a real deployment except nothing goes on-chain. Check the l
 ```bash
 # Ethereum Mainnet
 make deploy-mainnet
+
+# Base
+make deploy-base
 ```
 
-This broadcasts real transactions and verifies contracts on Etherscan.
+This broadcasts real transactions and verifies contracts on Etherscan or Basescan.
 
 **If your script includes governance actions:**
 - The deploy command will print the `propose()` calldata.
 - Submit this calldata to the Governor contract manually (e.g., via Gnosis Safe or Etherscan).
+- On Base, it prints two timelock calls instead: `scheduleBatch()`, and `executeBatch()` to send once the 2-day delay has passed. Both are sent by the 5/8 multisig.
 
 ---
 
@@ -264,8 +277,8 @@ succeed.
 
 If your deployment includes a governance proposal, the JSON file will initially have `proposalId: 0` and `tsGovernance: 0`. These are filled in automatically:
 
-- **CI** runs `make update-deployments` hourly, detects submitted proposals, and records their `proposalId` and execution timestamp.
-- **Manual:** run `make update-deployments` yourself if you don't want to wait for CI.
+- **CI** runs `make update-deployments` daily for each chain, detects submitted proposals, and records their `proposalId` and execution timestamp.
+- **Manual:** run `make update-deployments` (add `NETWORK=base` for Base) yourself if you don't want to wait for CI.
 
 ---
 

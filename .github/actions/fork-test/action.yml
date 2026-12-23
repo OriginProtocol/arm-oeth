@@ -1,11 +1,15 @@
 name: 'Fork Test'
 description: >-
-  Runs a test command on a mainnet fork pinned to one finalized block per day (FORK_BLOCK_NUMBER_MAINNET),
+  Runs a test command on a fork pinned to one finalized block per day (FORK_BLOCK_NUMBER_<CHAIN>),
   with the RPC responses fetched at that block cached: the tests only hit the RPC for what is not cached yet.
   If the command fails on the pinned block it runs again on the latest block.
-  Needs MAINNET_URL in the environment.
+  Needs <CHAIN>_URL in the environment, eg MAINNET_URL or BASE_URL.
 
 inputs:
+  chain:
+    description: 'Chain to fork: mainnet or base'
+    required: false
+    default: 'mainnet'
   suite:
     description: 'Cache namespace: one per job, since each job fetches its own set of storage slots'
     required: true
@@ -19,16 +23,27 @@ runs:
     - name: Pin the fork block
       id: pin
       shell: bash
+      env:
+        CHAIN: ${{ inputs.chain }}
       run: |
-        # Newest finalized block, rounded down to a multiple of 7200 (about one day). Every run forks the same
-        # block until the next multiple is finalized, so the responses cached below stay valid.
+        # round: number of blocks in about one day (Base: about 5 blocks a second)
+        case "$CHAIN" in
+          mainnet) url_var=MAINNET_URL; block_var=FORK_BLOCK_NUMBER_MAINNET; round=7200 ;;
+          base)    url_var=BASE_URL;    block_var=FORK_BLOCK_NUMBER_BASE;    round=432000 ;;
+          *) echo "::error::Unknown chain $CHAIN"; exit 1 ;;
+        esac
+        # Newest finalized block, rounded down to a multiple of `round`. Every run forks the same block until
+        # the next multiple is finalized, so the responses cached below stay valid.
         finalized=$(curl -s --retry 3 --max-time 10 -X POST -H 'content-type: application/json' \
           --data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}' \
-          "$MAINNET_URL" | jq -er '.result.number') || {
-          echo "::error::Could not read the finalized block from MAINNET_URL"
+          "${!url_var}" | jq -er '.result.number') || {
+          echo "::error::Could not read the finalized block from $url_var"
           exit 1
         }
-        echo "block=$(( finalized / 7200 * 7200 ))" >> "$GITHUB_OUTPUT"
+        {
+          echo "block=$(( finalized / round * round ))"
+          echo "block-var=$block_var"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Restore RPC cache
       id: rpc
@@ -36,21 +51,23 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.foundry/cache/rpc
-        key: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}-
-        restore-keys: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}-
+        key: rpc-${{ inputs.chain }}-${{ inputs.suite }}-${{ steps.pin.outputs.block }}-
+        restore-keys: rpc-${{ inputs.chain }}-${{ inputs.suite }}-${{ steps.pin.outputs.block }}-
 
     - name: Run tests
       id: run
       shell: bash
       env:
         RUN: ${{ inputs.run }}
-        FORK_BLOCK_NUMBER_MAINNET: ${{ steps.pin.outputs.block }}
-        CACHE_KEY: rpc-${{ inputs.suite }}-${{ steps.pin.outputs.block }}
+        BLOCK: ${{ steps.pin.outputs.block }}
+        BLOCK_VAR: ${{ steps.pin.outputs.block-var }}
+        CACHE_KEY: rpc-${{ inputs.chain }}-${{ inputs.suite }}-${{ steps.pin.outputs.block }}
         RESTORED: ${{ steps.rpc.outputs.cache-matched-key || 'nothing' }}
       run: |
         cache_size() { if [ -d "$HOME/.foundry/cache/rpc" ]; then du -sb "$HOME/.foundry/cache/rpc" | cut -f1; else echo 0; fi; }
         before=$(cache_size)
-        echo "Fork pinned at block $FORK_BLOCK_NUMBER_MAINNET, RPC cache restored from: $RESTORED"
+        export "$BLOCK_VAR=$BLOCK"
+        echo "$BLOCK_VAR pinned at block $BLOCK, RPC cache restored from: $RESTORED"
         if bash -eo pipefail -c "$RUN"; then
           # Save the cache under a new key when it grew by more than 10%: the tests fetched a lot that was not
           # cached. Fuzzed fork tests read a few new slots on every run, which is not worth a save (about 1s).
@@ -60,8 +77,8 @@ runs:
           fi
         else
           # A deployment newer than the pinned block must not fail a pull request: the latest block decides.
-          echo "::warning::Tests failed on pinned block $FORK_BLOCK_NUMBER_MAINNET, running them again on the latest block"
-          unset FORK_BLOCK_NUMBER_MAINNET
+          echo "::warning::Tests failed on pinned block $BLOCK, running them again on the latest block"
+          unset "$BLOCK_VAR"
           bash -eo pipefail -c "$RUN"
         fi
 

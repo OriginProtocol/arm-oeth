@@ -279,7 +279,7 @@ abstract contract AbstractDeployScript is Base {
 
     function buildGovernanceProposal() external virtual returns (uint256) {
         _buildGovernanceProposal();
-        return GovHelper.id(govProposal);
+        return GovHelper.governanceId(govProposal);
     }
 
     // ==================== External View Functions ==================== //
@@ -296,6 +296,14 @@ abstract contract AbstractDeployScript is Base {
     ///      Override to implement proposal resubmission or status checking logic.
     function handleGovernanceProposal() external virtual {
         _buildGovernanceProposal();
+
+        // A timelock operation stays pending for days, so a real deployment can run meanwhile. Simulating it
+        // would warp the clock of that deployment and record a wrong tsDeployment for the next scripts.
+        if (resolver.getState() == State.REAL_DEPLOYING && GovHelper.usesTimelock()) {
+            GovHelper.logProposalData(true, govProposal);
+            return;
+        }
+
         log.simulate(govProposal);
     }
 }

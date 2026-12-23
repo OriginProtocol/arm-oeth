@@ -1,6 +1,6 @@
 # Deployment Framework
 
-A Foundry-based deployment framework that orchestrates smart contract deployments on Ethereum Mainnet. It tracks deployment history in JSON, resolves cross-script contract addresses via an in-memory registry, builds and simulates governance proposals end-to-end on forks, and produces ready-to-submit calldata for real deployments — all driven by numbered scripts that are automatically discovered, ordered, and replayed.
+A Foundry-based deployment framework that orchestrates smart contract deployments on Ethereum Mainnet and Base. It tracks deployment history in JSON, resolves cross-script contract addresses via an in-memory registry, builds and simulates governance proposals end-to-end on forks, and produces ready-to-submit calldata for real deployments — all driven by numbered scripts that are automatically discovered, ordered, and replayed.
 
 ## Table of Contents
 
@@ -53,8 +53,10 @@ script/deploy/
 │   ├── GovHelper.sol                    # Governance proposal building, encoding, simulation
 │   ├── Logger.sol                       # ANSI-styled console logging
 │   ├── Resolver.sol                     # Contract address registry (vm.etched singleton)
-└── mainnet/                             # Ethereum Mainnet scripts (001_, 002_, ...)
-    └── 000_Example.s.sol               # Reference template (skip = true)
+├── mainnet/                             # Ethereum Mainnet scripts (001_, 002_, ...)
+│   └── 000_Example.s.sol               # Reference template (skip = true)
+└── base/                                # Base scripts
+    └── 000_ExampleBase.s.sol           # Template with timelock governance (skip = true)
 ```
 
 **High-level flow:**
@@ -190,7 +192,7 @@ If you reorder fields (e.g., move `proposalId` before `name`), the decoded value
 
 3. **Deployment JSON** — Reads the chain-specific file (e.g., `build/deployments-1.json`). If it doesn't exist, creates one with empty arrays: `{"contracts": [], "executions": []}`.
 
-4. **Fork file isolation** — For `FORK_TEST` and `FORK_DEPLOYING`, copies the deployment JSON to a temporary fork file (`build/deployments-fork-{timestamp}.json`). All writes during the session go to this copy, leaving the real deployment history untouched.
+4. **Fork file isolation** — For `FORK_TEST` and `FORK_DEPLOYING`, copies the deployment JSON to a temporary fork file (`build/deployments-fork-{chainId}-{timestamp}.json`). All writes during the session go to this copy, leaving the real deployment history untouched.
 
 5. **Resolver deployment** — Calls `deployResolver()` which uses `vm.etch()` to place compiled Resolver bytecode at the deterministic address, then initializes it with the current state.
 
@@ -213,6 +215,8 @@ This filtering enables **historical fork replay**: set `FORK_BLOCK_NUMBER_MAINNE
 
 Determines the script folder based on chain ID:
 - Chain `1` → `script/deploy/mainnet/`
+- Chain `8453` → `script/deploy/base/`
+- Any other chain reverts
 
 Reads all files via `vm.readDir()`, which returns entries in alphabetical order. This is why scripts use numeric prefixes (`001_`, `002_`, ...) — it guarantees execution order.
 
@@ -284,6 +288,15 @@ After Step 5 stops the transaction context, Step 6 (`_storeContracts()`) iterate
 
 ## Governance
 
+The governance contract depends on the chain, and `GovHelper` picks it from the chain ID:
+
+| Chain | Contract | Flow |
+|-------|----------|------|
+| Ethereum | Governor | propose → vote → queue → execute |
+| Base | TimelockController | schedule → wait 2 days → execute, sent by the 5/8 multisig |
+
+Scripts build their proposal in the same way on both.
+
 ### Building Proposals
 
 Deployment scripts define governance actions by overriding `_buildGovernanceProposal()`:
@@ -318,6 +331,8 @@ Where `calldatas[i] = abi.encodePacked(bytes4(keccak256(bytes(signature))), data
 
 This deterministic computation is critical — it allows `UpdateGovernanceMetadata` to compute the proposal ID off-chain and match it against on-chain events.
 
+On a timelock, the ID is the operation ID, computed by `GovHelper.operationId()` like the timelock's `hashOperationBatch()`. The predecessor is 0 and the salt is the hash of the description. `GovHelper.governanceId()` returns the right one for the current chain.
+
 ### Fork Simulation
 
 In `FORK_TEST` and `FORK_DEPLOYING` modes, `GovHelper.simulate()` executes the full Governor lifecycle:
@@ -332,11 +347,15 @@ In `FORK_TEST` and `FORK_DEPLOYING` modes, `GovHelper.simulate()` executes the f
 
 If any stage fails, the script reverts — catching governance proposal bugs before they reach mainnet.
 
+On a timelock, it schedules the operation, warps past the delay and executes it, all as the 5/8 multisig. An operation already scheduled on-chain is only executed.
+
 ### Real Deployment Output
 
 In `REAL_DEPLOYING` mode, `GovHelper.logProposalData()`:
 1. Verifies the proposal doesn't already exist on-chain
 2. Outputs the `propose()` calldata for manual submission to the Governor contract
+
+On a timelock, it outputs the `scheduleBatch()` and `executeBatch()` calldata. If the operation is already scheduled, it outputs `executeBatch()` only.
 
 ### The Governance State Machine
 
@@ -357,16 +376,16 @@ After a deployment, the JSON file initially has `proposalId = 0` and `tsGovernan
 
 ### UpdateGovernanceMetadata.s.sol
 
-`script/automation/UpdateGovernanceMetadata.s.sol` is a standalone Forge script (not part of `DeployManager`) that updates `build/deployments-1.json`:
+`script/automation/UpdateGovernanceMetadata.s.sol` is a standalone Forge script (not part of `DeployManager`) that updates `build/deployments-{chainId}.json` for the chain it runs on:
 
 **Case A — `proposalId == 0` (pending):**
 1. Deploys the original script via `vm.deployCode()`
-2. Calls `buildGovernanceProposal()` → computes `GovHelper.id(govProposal)`
-3. Checks if the proposal exists on-chain via `governance.proposalSnapshot(id) > 0`
+2. Calls `buildGovernanceProposal()` → computes `GovHelper.governanceId(govProposal)`
+3. Checks if the proposal exists on-chain via `governance.proposalSnapshot(id) > 0`, or `timelock.isOperation(id)` on Base
 4. If it exists, writes the `proposalId` and also checks for the execution timestamp
 
 **Case B — `proposalId > 1` && `tsGovernance == 0` (submitted but not executed):**
-1. Calls `find_gov_prop_execution_timestamp.sh` via FFI
+1. Calls `find_gov_prop_execution_timestamp.sh` via FFI, or `find_timelock_execution_timestamp.sh` on Base
 2. If the proposal was executed, records the execution timestamp
 
 **Manual JSON serialization:** This script builds JSON strings manually instead of using `vm.serializeUint` because Foundry quotes `uint256` values exceeding 2^53 as strings (a JavaScript number precision issue), which would break the expected all-numeric format for proposal IDs and timestamps.
@@ -381,6 +400,10 @@ After a deployment, the JSON file initially has `proposalId = 0` and `tsGovernan
 4. Matches the event data against the proposal ID
 5. Returns the execution block's timestamp (ABI-encoded), or `0` if not yet executed
 
+### find_timelock_execution_timestamp.sh
+
+`script/automation/find_timelock_execution_timestamp.sh` does the same for a timelock operation. It is only called once the timelock reports the operation as done. It binary-searches the first block where `isOperationDone(id)` is true, so the RPC must be an archive node. Searching events would take thousands of queries on Base, which produces about 5 blocks a second.
+
 ### CI Workflow (update-deployments)
 
 `.github/workflows/update-deployments.yml` runs the metadata update automatically:
@@ -389,7 +412,7 @@ After a deployment, the JSON file initially has `proposalId = 0` and `tsGovernan
 - **Trigger:** Also available via `workflow_dispatch`
 - **Steps:**
   1. Setup environment (Foundry + Soldeer)
-  2. `forge build --use solar:0.3.1 && forge script script/automation/UpdateGovernanceMetadata.s.sol --use solar:0.3.1 --fork-url $MAINNET_URL -vvvv` (Solar is fine here: nothing is deployed)
+  2. `forge build --use solar:0.3.1 && forge script script/automation/UpdateGovernanceMetadata.s.sol --use solar:0.3.1 --fork-url $MAINNET_URL -vvvv` (Solar is fine here: nothing is deployed), then the same with `$BASE_URL`
   3. If `build/deployments-*.json` changed, auto-commit and push
 
 This creates a hands-off workflow: deploy contracts → submit governance proposal manually → CI detects the proposal ID and eventual execution timestamp automatically.
@@ -403,8 +426,9 @@ Deployment history is stored in chain-specific JSON files:
 | File | Chain |
 |------|-------|
 | `build/deployments-1.json` | Ethereum Mainnet |
-| `build/deployments-146.json` | Sonic |
-| `build/deployments-fork-{timestamp}.json` | Temporary fork files (ignored by git) |
+| `build/deployments-8453.json` | Base |
+| `build/deployments-146.json` | Sonic (retired) |
+| `build/deployments-fork-{chainId}-{timestamp}.json` | Temporary fork files (ignored by git) |
 
 ### Schema
 
@@ -464,6 +488,8 @@ All three identifiers **must match exactly** — if they drift, the script will 
 | **Constructor arg** | `"NNN_DescriptiveName"` (no `$`, no `.s.sol`) | `"017_UpgradeLidoARM"` |
 
 **Why they must match:** DeployManager constructs the artifact path as `out/{name}.s.sol/${name}.json` from the filename. If the contract name inside the file differs, `vm.deployCode()` fails. The constructor argument becomes the script's `name` property, used for execution history lookups — if it differs from the filename, the skip logic breaks.
+
+**Names must also be unique across chain folders.** If `mainnet/` and `base/` have a file with the same name, forge writes the artifacts to `out/<chain>/{name}.s.sol/` and DeployManager does not find them.
 
 ### Template
 
@@ -547,8 +573,9 @@ abstract contract AbstractSmokeTest is Test {
     DeployManager internal deployManager;
 
     function setUp() public virtual {
-        // Create fork (optionally pinned to FORK_BLOCK_NUMBER_MAINNET)
-        vm.createSelectFork(vm.envString("MAINNET_URL"));
+        // Mainnet by default, optionally pinned to FORK_BLOCK_NUMBER_MAINNET.
+        // AbstractBaseSmokeTest overrides it to fork Base.
+        _createFork();
 
         deployManager = new DeployManager();
         deployManager.setUp();  // → FORK_TEST state, etch Resolver
@@ -565,7 +592,7 @@ Fork tests (`test/fork/`) are **independent** of the deployment framework. They 
 
 ### Pinned-Block Testing
 
-Set `FORK_BLOCK_NUMBER_MAINNET` to pin smoke tests to a specific block. The framework's timestamp filtering in `_preDeployment()` automatically excludes deployments and governance executions that happened after that block, producing a historically accurate state.
+Set `FORK_BLOCK_NUMBER_MAINNET` or `FORK_BLOCK_NUMBER_BASE` to pin smoke tests to a specific block. The framework's timestamp filtering in `_preDeployment()` automatically excludes deployments and governance executions that happened after that block, producing a historically accurate state.
 
 ---
 
@@ -576,6 +603,9 @@ Set `FORK_BLOCK_NUMBER_MAINNET` to pin smoke tests to a specific block. The fram
 ```bash
 # Mainnet simulation (FORK_DEPLOYING state)
 make simulate
+
+# Base simulation
+make simulate NETWORK=base
 ```
 
 Simulation runs the full pipeline with `vm.prank` instead of `vm.broadcast`. Governance proposals are simulated end-to-end. Writes go to a temporary fork file.
@@ -585,6 +615,9 @@ Simulation runs the full pipeline with `vm.prank` instead of `vm.broadcast`. Gov
 ```bash
 # Ethereum Mainnet (requires deployerKey wallet, DEPLOYER_ADDRESS, MAINNET_URL, ETHERSCAN_API_KEY)
 make deploy-mainnet
+
+# Base (same, with BASE_URL)
+make deploy-base
 
 # Local Anvil node
 make deploy-local
@@ -600,6 +633,9 @@ Private keys are managed via Foundry's encrypted keystore: `cast wallet import d
 ```bash
 # Run the metadata updater manually (requires MAINNET_URL)
 make update-deployments
+
+# Same for Base (requires BASE_URL)
+make update-deployments NETWORK=base
 ```
 
 ### Makefile Variables
@@ -608,7 +644,7 @@ make update-deployments
 |----------|---------|---------|
 | `DEPLOY_SCRIPT` | `script/deploy/DeployManager.s.sol` | Entry point script |
 | `DEPLOY_BASE` | `--account deployerKey --sender $(DEPLOYER_ADDRESS) --broadcast --slow` | Common deployment flags |
-| `NETWORK` | `mainnet` | Target network for `make simulate` |
+| `NETWORK` | `mainnet` | Target network for `make simulate` and `make update-deployments`: `mainnet` or `base` |
 
 ---
 
@@ -619,9 +655,11 @@ Copy `.env.example` to `.env` and fill in the required values.
 | Variable | Required For | Purpose |
 |----------|-------------|---------|
 | `MAINNET_URL` | Fork tests, smoke tests, mainnet deploy, simulate | Ethereum RPC endpoint |
+| `BASE_URL` | Base fork tests, smoke tests, deploy, simulate | Base RPC endpoint |
 | `DEPLOYER_ADDRESS` | All real deployments | Must match the `deployerKey` wallet |
-| `ETHERSCAN_API_KEY` | Mainnet deploy (`--verify`) | Contract verification on Etherscan |
-| `FORK_BLOCK_NUMBER_MAINNET` | Optional | Pin fork to specific block for deterministic testing |
+| `ETHERSCAN_API_KEY` | Mainnet and Base deploys (`--verify`) | Contract verification on Etherscan and Basescan |
+| `FORK_BLOCK_NUMBER_MAINNET` | Optional | Pin mainnet fork to specific block for deterministic testing |
+| `FORK_BLOCK_NUMBER_BASE` | Optional | Pin Base fork to specific block |
 | `TESTNET_URL` | Tenderly testnet deploy | Tenderly RPC endpoint |
 | `LOCAL_URL` | Local Anvil deploy | Local node endpoint |
 
@@ -636,8 +674,8 @@ Copy `.env.example` to `.env` and fill in the required values.
 2. Restore forge, both compilers and the Soldeer dependencies from a single cache
 3. On a cache miss only: install Foundry, run `forge soldeer install`, download the compilers, save the cache
 
-`.github/actions/fork-test/action.yml` runs a test command against a pinned mainnet block:
-1. Pin `FORK_BLOCK_NUMBER_MAINNET` to the newest finalized block rounded down to a multiple of 7200 (about one day)
+`.github/actions/fork-test/action.yml` runs a test command against a pinned block of its `chain` input (mainnet or base):
+1. Pin `FORK_BLOCK_NUMBER_<CHAIN>` to the newest finalized block, rounded down to about one day of blocks
 2. Restore the RPC responses already fetched at that block
 3. Run the command. If it fails, run it again on the latest block, so that a deployment newer than the pinned
    block cannot fail a pull request
@@ -650,8 +688,8 @@ Runs on pull requests and on pushes to `main`, compiled with Solar. Changes limi
 |-----|--------------|--------------------------|
 | **build** | `forge fmt --check`, full Solar build, contract sizes with solc | No |
 | **unit-tests** | `test/unit/**` | No |
-| **fork-tests** | `test/fork/**` on the pinned block | No (deploys from scratch) |
-| **smoke-tests** | `test/smoke/**` on the pinned block | Yes (bootstraps DeployManager) |
+| **fork-tests** | `test/fork/**` on the pinned block, one job per chain | No (deploys from scratch) |
+| **smoke-tests** | `test/smoke/**` on the pinned block, one job per chain | Yes (bootstraps DeployManager) |
 | **invariant-tests** | LidoARM and EthenaARM, `lite` profile | No (deploys from scratch) |
 
 ### Nightly Jobs (`.github/workflows/nightly.yml`)
@@ -669,7 +707,7 @@ Invariant test intensity is controlled by the `FOUNDRY_PROFILE` environment vari
 
 ## Design Patterns and Tips
 
-1. **Fork file isolation** — Fork tests and simulations write to `build/deployments-fork-{timestamp}.json`, never touching the real deployment history. Use `make clean` to delete leftover fork files.
+1. **Fork file isolation** — Fork tests and simulations write to `build/deployments-fork-{chainId}-{timestamp}.json`, never touching the real deployment history. Use `make clean` to delete leftover fork files.
 
 2. **Two-phase contract registration** — Contracts are recorded locally during `_execute()` (inside broadcast) and persisted to the Resolver after broadcast stops. This is necessary because the Resolver is a cheatcode-level construct, not an on-chain contract.
 
@@ -687,7 +725,7 @@ Invariant test intensity is controlled by the `FOUNDRY_PROFILE` environment vari
 
 9. **Historical fork replay** — Set `FORK_BLOCK_NUMBER_MAINNET` to a historical block and the framework will only replay deployments that existed at that point, skipping future ones.
 
-10. **Adding a new chain** — Add the chain ID → name mapping in `Base.s.sol`'s constructor, create a new directory under `script/deploy/`, and add the chain ID routing in `DeployManager.run()`.
+10. **Adding a new chain** — See [docs/ADDING_A_NETWORK.md](../../docs/ADDING_A_NETWORK.md).
 
 11. **Use descriptive contract names** — Names like `LIDO_ARM_IMPL` are clearer than `IMPL_V2`.
 

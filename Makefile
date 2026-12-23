@@ -10,6 +10,12 @@ MAKEFLAGS += --no-print-directory
 DEPLOY_SCRIPT   := script/deploy/DeployManager.s.sol
 DEPLOY_BASE     := --account deployerKey --sender $(DEPLOYER_ADDRESS) --broadcast --slow
 
+# Network used by `simulate` and `update-deployments`: mainnet (default) or base.
+NETWORK         ?= mainnet
+NETWORK_URL_mainnet = $(MAINNET_URL)
+NETWORK_URL_base    = $(BASE_URL)
+NETWORK_URL         = $(NETWORK_URL_$(NETWORK))
+
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                 COMPILERS                                    ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
@@ -106,11 +112,19 @@ test-unit:
 test-fork:
 	FOUNDRY_MATCH_PATH='test/fork/**' $(MAKE) test-base
 
+test-fork-base:
+	FOUNDRY_MATCH_PATH='test/fork/base/**' $(MAKE) test-base
+
 # Isolation off: on forge 1.10.1 and later, the deployment of script 046 runs out of gas under isolate mode.
 test-smoke:
 	$(call fresh-out,$(SOLAR))
 	forge build --use $(SOLAR)
 	FOUNDRY_ISOLATE=false FOUNDRY_MATCH_PATH='test/smoke/**' $(MAKE) test-base
+
+test-smoke-base:
+	$(call fresh-out,$(SOLAR))
+	forge build --use $(SOLAR)
+	FOUNDRY_ISOLATE=false FOUNDRY_MATCH_PATH='test/smoke/base/**' $(MAKE) test-base
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                              INVARIANT TESTS                                 ║
@@ -170,6 +184,10 @@ deploy-mainnet:
 	$(build-solc)
 	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(MAINNET_URL) $(DEPLOY_BASE) --verify -vvvv
 
+deploy-base:
+	$(build-solc)
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(BASE_URL) $(DEPLOY_BASE) --verify -vvvv
+
 deploy-local:
 	$(build-solc)
 	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(LOCAL_URL) $(DEPLOY_BASE) -vvvv
@@ -182,20 +200,27 @@ deploy-testnet:
 # ║                                 SIMULATE                                     ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
-# Simulate deployment on a fork of mainnet
-simulate:
+# Stop on an unknown network or a missing RPC URL, before anything is rebuilt.
+check-network:
+	@if [ -z "$(NETWORK_URL)" ]; then \
+		echo "ERROR: NETWORK '$(NETWORK)' is not mainnet or base, or its RPC URL is not set in .env"; exit 1; \
+	fi
+
+# Simulate deployment on a fork: make simulate (mainnet) or make simulate NETWORK=base
+simulate: check-network
 	$(build-solc)
-	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url $(MAINNET_URL) -vvvv
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url $(NETWORK_URL) -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                            UPDATE DEPLOYMENTS                                ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
-# Only reads on-chain governance state and rewrites build/deployments-1.json: no bytecode is deployed.
-update-deployments:
+# Only reads on-chain governance state and rewrites build/deployments-<chainId>.json: no bytecode is deployed.
+# make update-deployments (mainnet) or make update-deployments NETWORK=base
+update-deployments: check-network
 	$(call fresh-out,$(SOLAR))
 	forge build --use $(SOLAR)
-	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url $(MAINNET_URL) -vvvv
+	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url $(NETWORK_URL) -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  VERIFY                                      ║
@@ -234,7 +259,7 @@ frame:
 # ║                                  PHONY                                       ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
-.PHONY: test test-base test-unit test-fork test-smoke test-invariants \
+.PHONY: test test-base test-unit test-fork test-fork-base test-smoke test-smoke-base test-invariants \
         coverage coverage-html gas snapshot \
-        deploy-mainnet deploy-local deploy-testnet simulate \
+        deploy-mainnet deploy-base deploy-local deploy-testnet simulate check-network \
         update-deployments match clean clean-crytic clean-all install frame

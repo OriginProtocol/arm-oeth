@@ -10,6 +10,13 @@ const multiAssetARMAbi = require("../../abis/MultiAssetARM.json");
 
 const log = require("./logger")("utils:addressParser");
 
+// Library in Addresses.sol for each chain id
+const ADDRESS_LIBRARIES = {
+  1: "Mainnet",
+  8453: "Base",
+  17000: "Holesky",
+};
+
 const resolveArmContract = async (arm) => {
   const deployName = deployNameForArm(arm);
   const armAddress = await parseDeployedAddress(deployName);
@@ -74,12 +81,12 @@ const parseAddress = async (name) => {
 
   // Find the library in the AST depending on the network chain id
   const network = await ethers.provider.getNetwork();
-  const libraryName =
-    network.chainId == 1
-      ? "Mainnet"
-      : network.chainId == 146
-        ? "Sonic"
-        : "Holesky";
+  const libraryName = ADDRESS_LIBRARIES[network.chainId];
+  if (!libraryName) {
+    throw new Error(
+      `No address library for chain ${network.chainId} in "${fileName}".`,
+    );
+  }
   const library = ast.children.find((node) => node.name === libraryName);
 
   if (!library) {

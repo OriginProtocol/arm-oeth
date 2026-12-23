@@ -85,6 +85,10 @@ module.exports = {
     mainnet: {
       url: `${process.env.MAINNET_URL}`,
     },
+    base: {
+      url: `${process.env.BASE_URL}`,
+      chainId: 8453,
+    },
     hardhat: {
       forking: {
         url: `${process.env.MAINNET_URL}`,

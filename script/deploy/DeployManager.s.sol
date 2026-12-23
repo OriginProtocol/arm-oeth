@@ -14,7 +14,7 @@ import {State, Execution, Contract, Root, NO_GOVERNANCE} from "script/deploy/hel
 import {Base} from "script/deploy/Base.s.sol";
 
 /// @title DeployManager
-/// @notice Manages the deployment of contracts on Ethereum Mainnet.
+/// @notice Manages the deployment of contracts on Ethereum Mainnet and Base.
 /// @dev This contract orchestrates the deployment process by:
 ///      1. Reading deployment scripts from chain-specific folders
 ///      2. Dynamically loading and executing only the most recent scripts
@@ -103,11 +103,14 @@ contract DeployManager is Base {
 
         // Determine the deployment scripts folder path based on chain ID
         // - Chain ID 1 = Ethereum Mainnet -> use mainnet folder
+        // - Chain ID 8453 = Base -> use base folder
         // - Other chains = revert
         uint256 chainId = block.chainid;
         string memory path;
         if (chainId == 1) {
             path = string(abi.encodePacked(projectRoot, "/script/deploy/mainnet/"));
+        } else if (chainId == 8453) {
+            path = string(abi.encodePacked(projectRoot, "/script/deploy/base/"));
         } else {
             revert("Unsupported chain");
         }
@@ -356,11 +359,13 @@ contract DeployManager is Base {
     }
 
     /// @notice Returns the path to the fork-specific deployment file.
-    /// @dev Format: "build/deployments-fork-{timestamp}.json"
+    /// @dev Format: "build/deployments-fork-{chainId}-{timestamp}.json"
+    ///      The chain ID keeps parallel runs on different chains apart.
     ///      Used during fork tests to avoid modifying the real deployment history.
     /// @return The full path to the fork deployment JSON file
     function getForkDeploymentFilePath() public view returns (string memory) {
-        return string(abi.encodePacked(projectRoot, "/build/deployments-fork-", forkFileId, ".json"));
+        string memory chainIdStr = vm.toString(block.chainid);
+        return string(abi.encodePacked(projectRoot, "/build/deployments-fork-", chainIdStr, "-", forkFileId, ".json"));
     }
 
     /// @notice Returns the appropriate deployment file path based on current state.

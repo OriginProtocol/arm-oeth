@@ -18,23 +18,30 @@ abstract contract AbstractSmokeTest is Test {
     /// @notice Using setUp here instead of a constructor because in case of failing test,
     ///         constructors logs are not printed, while setUp logs are printed.
     function setUp() public virtual {
-        // Check if the MAINNET_URL is set.
-        require(vm.envExists("MAINNET_URL"), "MAINNET_URL not set");
-
-        // Create a fork.
-        // If block number is provided in the environment variables, use it.
-        // Otherwise, use latest block.
-        if (vm.envExists("FORK_BLOCK_NUMBER_MAINNET")) {
-            uint256 blockNumber = vm.envUint("FORK_BLOCK_NUMBER_MAINNET");
-            vm.createSelectFork(vm.envString("MAINNET_URL"), blockNumber);
-        } else {
-            vm.createSelectFork(vm.envString("MAINNET_URL"));
-        }
+        _createFork();
 
         deployManager = new DeployManager();
 
         // Run deployments
         deployManager.setUp();
         deployManager.run();
+    }
+
+    /// @notice Forks the chain under test. Defaults to Ethereum Mainnet.
+    function _createFork() internal virtual {
+        _createForkFrom("MAINNET_URL", "FORK_BLOCK_NUMBER_MAINNET");
+    }
+
+    /// @notice Forks at the block set in the environment, or at the latest block if it is not set.
+    /// @param urlVar Environment variable with the RPC URL
+    /// @param blockVar Environment variable with the block number
+    function _createForkFrom(string memory urlVar, string memory blockVar) internal {
+        require(vm.envExists(urlVar), string.concat(urlVar, " not set"));
+
+        if (vm.envExists(blockVar)) {
+            vm.createSelectFork(vm.envString(urlVar), vm.envUint(blockVar));
+        } else {
+            vm.createSelectFork(vm.envString(urlVar));
+        }
     }
 }

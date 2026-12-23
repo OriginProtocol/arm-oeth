@@ -13,7 +13,7 @@ import {
     NO_GOVERNANCE,
     GOVERNANCE_PENDING
 } from "script/deploy/helpers/DeploymentTypes.sol";
-import {IGovernance} from "script/deploy/helpers/GovHelper.sol";
+import {GovHelper, IGovernance, ITimelockController} from "script/deploy/helpers/GovHelper.sol";
 import {Resolver} from "script/deploy/helpers/Resolver.sol";
 import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s.sol";
 
@@ -21,16 +21,16 @@ import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s
 import {Mainnet} from "src/contracts/utils/Addresses.sol";
 
 /// @title UpdateGovernanceMetadata
-/// @notice Standalone script to update proposalId and tsGovernance in deployments-1.json.
-/// @dev Runs as a CI job (every 6 hours) to fill in governance metadata after proposals
+/// @notice Standalone script to update proposalId and tsGovernance in deployments-<chainId>.json.
+/// @dev Runs as a CI job (daily, once per chain) to fill in governance metadata after proposals
 ///      are submitted and executed on-chain.
 ///
 ///      Two cases handled:
-///      - Case A: proposalId == 0 -> find proposalId via buildGovernanceProposal() + GovHelper.id()
+///      - Case A: proposalId == 0 -> find proposalId via buildGovernanceProposal()
 ///      - Case B: proposalId > 1 && tsGovernance == 0 -> find execution timestamp via FFI
+///
+///      On Ethereum the proposalId is the Governor proposal ID. On Base it is the timelock operation ID.
 contract UpdateGovernanceMetadata is Script {
-    string constant DEPLOY_FILE = "build/deployments-1.json";
-
     IGovernance constant governance = IGovernance(Mainnet.GOVERNANCE);
 
     // Resolver at the same deterministic address used by the deploy framework
@@ -40,7 +40,13 @@ contract UpdateGovernanceMetadata is Script {
     string public deploymentJson;
 
     function setUp() public {
-        deploymentJson = vm.readFile(string.concat(vm.projectRoot(), "/", DEPLOY_FILE));
+        deploymentJson = vm.readFile(_deployFile());
+    }
+
+    /// @notice Path of the deployment file of the current chain.
+    /// @return For example, `<root>/build/deployments-8453.json` on Base
+    function _deployFile() internal view returns (string memory) {
+        return string.concat(vm.projectRoot(), "/build/deployments-", vm.toString(block.chainid), ".json");
     }
 
     function run() public {
@@ -94,7 +100,7 @@ contract UpdateGovernanceMetadata is Script {
 
     /// @notice Find the proposalId for a deployment with proposalId == 0.
     /// @dev Deploys the script via vm.deployCode, calls buildGovernanceProposal() which
-    ///      populates govProposal and returns GovHelper.id(govProposal).
+    ///      populates govProposal and returns GovHelper.governanceId(govProposal).
     function _findProposalId(Execution memory exec) internal returns (uint256) {
         uint256 snapshotId = vm.snapshotState();
 
@@ -121,17 +127,29 @@ contract UpdateGovernanceMetadata is Script {
         vm.revertToState(snapshotId);
 
         // Verify the proposal actually exists on-chain
-        if (proposalId > NO_GOVERNANCE && governance.proposalSnapshot(proposalId) > 0) {
+        if (proposalId > NO_GOVERNANCE && _proposalExists(proposalId)) {
             return proposalId;
         }
 
         return 0;
     }
 
+    /// @notice Whether a proposal was submitted to the Governor, or scheduled on the timelock.
+    /// @param proposalId The Governor proposal ID or timelock operation ID
+    /// @return True if it exists on-chain
+    function _proposalExists(uint256 proposalId) internal view returns (bool) {
+        if (!GovHelper.usesTimelock()) return governance.proposalSnapshot(proposalId) > 0;
+        (ITimelockController timelock,) = GovHelper.timelockConfig();
+
+        return timelock.isOperation(bytes32(proposalId));
+    }
+
     // ==================== Case B: Find Execution Timestamp ==================== //
 
     /// @notice Find the execution timestamp for a governance proposal via FFI.
     function _findExecutionTimestamp(uint256 proposalId, uint256 tsDeployment) internal returns (uint256) {
+        if (GovHelper.usesTimelock()) return _findTimelockExecutionTimestamp(proposalId, tsDeployment);
+
         string[] memory cmd = new string[](6);
         cmd[0] = "bash";
         cmd[1] = string.concat(vm.projectRoot(), "/script/automation/find_gov_prop_execution_timestamp.sh");
@@ -142,6 +160,25 @@ contract UpdateGovernanceMetadata is Script {
 
         bytes memory result = vm.ffi(cmd);
         return abi.decode(result, (uint256));
+    }
+
+    /// @notice Find the execution timestamp of a timelock operation via FFI.
+    /// @param operationId The timelock operation ID
+    /// @param tsDeployment Timestamp of the deployment, where the event search stops
+    /// @return Execution timestamp, or 0 if the operation is not executed yet
+    function _findTimelockExecutionTimestamp(uint256 operationId, uint256 tsDeployment) internal returns (uint256) {
+        (ITimelockController timelock,) = GovHelper.timelockConfig();
+        if (!timelock.isOperationDone(bytes32(operationId))) return 0;
+
+        string[] memory cmd = new string[](6);
+        cmd[0] = "bash";
+        cmd[1] = string.concat(vm.projectRoot(), "/script/automation/find_timelock_execution_timestamp.sh");
+        cmd[2] = vm.toString(bytes32(operationId));
+        cmd[3] = vm.envString("BASE_URL");
+        cmd[4] = vm.toString(address(timelock));
+        cmd[5] = vm.toString(tsDeployment);
+
+        return abi.decode(vm.ffi(cmd), (uint256));
     }
 
     // ==================== Resolver Setup ==================== //
@@ -195,6 +232,6 @@ contract UpdateGovernanceMetadata is Script {
         string memory json = string.concat('{\n  "contracts": [\n', contractsJson, '\n  ],\n  "executions": [\n');
         json = string.concat(json, executionsJson, "\n  ]\n}\n");
 
-        vm.writeFile(string.concat(vm.projectRoot(), "/", DEPLOY_FILE), json);
+        vm.writeFile(_deployFile(), json);
     }
 }

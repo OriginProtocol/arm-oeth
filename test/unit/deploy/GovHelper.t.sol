@@ -2,9 +2,9 @@
 pragma solidity ^0.8.36;
 
 import {Test} from "forge-std/Test.sol";
-import {GovHelper, IGovernance} from "script/deploy/helpers/GovHelper.sol";
+import {GovHelper, IGovernance, ITimelockController} from "script/deploy/helpers/GovHelper.sol";
 import {GovAction, GovProposal} from "script/deploy/helpers/DeploymentTypes.sol";
-import {Mainnet} from "contracts/utils/Addresses.sol";
+import {Base, Mainnet} from "contracts/utils/Addresses.sol";
 
 contract GovHelperHarness {
     function simulate(GovProposal memory proposal) external {
@@ -17,6 +17,7 @@ contract GovHelperTest is Test {
     GovProposal internal proposal;
 
     function setUp() public {
+        vm.chainId(1);
         harness = new GovHelperHarness();
         proposal.description = "Test governance action";
         proposal.actions
@@ -109,6 +110,77 @@ contract GovHelperTest is Test {
 
         vm.expectRevert("Unexpected proposal state");
         harness.simulate(proposal);
+    }
+
+    function test_governanceId_dependsOnChain() public {
+        assertEq(GovHelper.governanceId(proposal), GovHelper.id(proposal), "Mainnet");
+
+        vm.chainId(8453);
+        assertEq(GovHelper.governanceId(proposal), uint256(GovHelper.operationId(proposal)), "Base");
+    }
+
+    function test_simulate_unsupportedChainReverts() public {
+        vm.chainId(146);
+
+        vm.expectRevert("Unsupported governance chain");
+        harness.simulate(proposal);
+    }
+
+    function test_simulate_timelockSchedulesThenExecutes() public {
+        _mockTimelock({scheduled: false, ready: false, done: false});
+        bytes memory scheduleData = GovHelper.getScheduleCalldata(proposal, 2 days);
+        vm.mockCall(Base.TIMELOCK, scheduleData, "");
+        _mockTimelockExecution();
+
+        vm.expectCall(Base.TIMELOCK, scheduleData, 1);
+        vm.expectCall(Base.TIMELOCK, GovHelper.getExecuteCalldata(proposal), 1);
+        harness.simulate(proposal);
+        assertGt(vm.getBlockTimestamp(), 2 days, "Delay not waited for");
+    }
+
+    function test_simulate_timelockScheduledOperationIsNotScheduledAgain() public {
+        _mockTimelock({scheduled: true, ready: true, done: false});
+        _mockTimelockExecution();
+        uint256 timestamp = vm.getBlockTimestamp();
+
+        vm.expectCall(Base.TIMELOCK, abi.encodeWithSelector(ITimelockController.scheduleBatch.selector), 0);
+        vm.expectCall(Base.TIMELOCK, GovHelper.getExecuteCalldata(proposal), 1);
+        harness.simulate(proposal);
+        assertEq(vm.getBlockTimestamp(), timestamp, "Clock moved for a ready operation");
+    }
+
+    function test_simulate_timelockExecutedOperationIsSkipped() public {
+        _mockTimelock({scheduled: true, ready: false, done: true});
+
+        vm.expectCall(Base.TIMELOCK, abi.encodeWithSelector(ITimelockController.scheduleBatch.selector), 0);
+        vm.expectCall(Base.TIMELOCK, abi.encodeWithSelector(ITimelockController.executeBatch.selector), 0);
+        harness.simulate(proposal);
+    }
+
+    /// @notice Switches to Base and mocks the state of the operation on the timelock.
+    function _mockTimelock(bool scheduled, bool ready, bool done) internal {
+        vm.chainId(8453);
+        bytes32 id = GovHelper.operationId(proposal);
+        vm.mockCall(Base.TIMELOCK, abi.encodeCall(ITimelockController.isOperation, (id)), abi.encode(scheduled));
+        vm.mockCall(Base.TIMELOCK, abi.encodeCall(ITimelockController.isOperationReady, (id)), abi.encode(ready));
+        vm.mockCall(Base.TIMELOCK, abi.encodeCall(ITimelockController.isOperationDone, (id)), abi.encode(done));
+        vm.mockCall(Base.TIMELOCK, abi.encodeCall(ITimelockController.getMinDelay, ()), abi.encode(2 days));
+        vm.mockCall(
+            Base.TIMELOCK,
+            abi.encodeCall(ITimelockController.getTimestamp, (id)),
+            abi.encode(vm.getBlockTimestamp() + 2 days)
+        );
+    }
+
+    /// @notice Mocks the execution: the operation is not done before it, and done after it.
+    function _mockTimelockExecution() internal {
+        vm.mockCall(Base.TIMELOCK, GovHelper.getExecuteCalldata(proposal), "");
+        bytes[] memory done = new bytes[](2);
+        done[0] = abi.encode(false);
+        done[1] = abi.encode(true);
+        vm.mockCalls(
+            Base.TIMELOCK, abi.encodeCall(ITimelockController.isOperationDone, (GovHelper.operationId(proposal))), done
+        );
     }
 
     function _mockExistingProposal(uint256 proposalId, IGovernance.ProposalState state) internal {

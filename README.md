@@ -202,7 +202,7 @@ make install
 cp .env.example .env
 ```
 
-In the `.env` file, set the environment variables as needed. eg `MAINNET_URL` for the RPC endpoint.
+In the `.env` file, set the environment variables as needed. eg `MAINNET_URL` and `BASE_URL` for the RPC endpoints.
 
 ### Format and Compile
 
@@ -269,6 +269,19 @@ In the `.env` file, set `DEPLOYER_ADDRESS` (should match the privateKey you regi
 ```bash
 make deploy-mainnet
 ```
+
+### Base
+
+Same as mainnet, with `BASE_URL` instead of `MAINNET_URL`.
+
+```bash
+make simulate NETWORK=base
+make deploy-base
+```
+
+### Other networks
+
+See [Adding a network](docs/ADDING_A_NETWORK.md).
 
 ## Contract Verification
 
