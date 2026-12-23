@@ -18,7 +18,7 @@ import {Resolver} from "script/deploy/helpers/Resolver.sol";
 import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s.sol";
 
 // Addresses
-import {Mainnet} from "src/contracts/utils/Addresses.sol";
+import {Base, Mainnet} from "src/contracts/utils/Addresses.sol";
 
 /// @title UpdateGovernanceMetadata
 /// @notice Standalone script to update proposalId and tsGovernance in deployments-<chainId>.json.
@@ -139,9 +139,8 @@ contract UpdateGovernanceMetadata is Script {
     /// @return True if it exists on-chain
     function _proposalExists(uint256 proposalId) internal view returns (bool) {
         if (!GovHelper.usesTimelock()) return governance.proposalSnapshot(proposalId) > 0;
-        (ITimelockController timelock,) = GovHelper.timelockConfig();
 
-        return timelock.isOperation(bytes32(proposalId));
+        return ITimelockController(Base.TIMELOCK).isOperation(bytes32(proposalId));
     }
 
     // ==================== Case B: Find Execution Timestamp ==================== //
@@ -167,7 +166,7 @@ contract UpdateGovernanceMetadata is Script {
     /// @param tsDeployment Timestamp of the deployment, where the event search stops
     /// @return Execution timestamp, or 0 if the operation is not executed yet
     function _findTimelockExecutionTimestamp(uint256 operationId, uint256 tsDeployment) internal returns (uint256) {
-        (ITimelockController timelock,) = GovHelper.timelockConfig();
+        ITimelockController timelock = ITimelockController(Base.TIMELOCK);
         if (!timelock.isOperationDone(bytes32(operationId))) return 0;
 
         string[] memory cmd = new string[](6);

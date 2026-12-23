@@ -63,14 +63,6 @@ library GovHelper {
         revert("Unsupported governance chain");
     }
 
-    /// @notice Returns the timelock of the current chain and the multisig that schedules and executes on it.
-    /// @return timelock The TimelockController of the current chain
-    /// @return proposer The multisig holding the proposer and executor roles
-    function timelockConfig() internal view returns (ITimelockController timelock, address proposer) {
-        if (block.chainid == BASE_CHAIN_ID) return (ITimelockController(Base.TIMELOCK), Base.MULTISIG_5_OF_8);
-        revert("Unsupported timelock chain");
-    }
-
     // ==================== Proposal ID Calculation ==================== //
 
     /// @notice Computes the governance identifier used on the current chain.
@@ -267,7 +259,7 @@ library GovHelper {
     /// @param log Whether logging is enabled
     /// @param prop The proposal to log calldata for
     function _logTimelockData(bool log, GovProposal memory prop) private view {
-        (ITimelockController timelock,) = timelockConfig();
+        ITimelockController timelock = ITimelockController(Base.TIMELOCK);
         bytes32 opId = operationId(prop);
 
         if (timelock.isOperationDone(opId)) {
@@ -435,7 +427,8 @@ library GovHelper {
     /// @param log Whether logging is enabled
     /// @param prop The proposal to simulate
     function _simulateTimelock(bool log, GovProposal memory prop) private {
-        (ITimelockController timelock, address proposer) = timelockConfig();
+        ITimelockController timelock = ITimelockController(Base.TIMELOCK);
+        address proposer = Base.MULTISIG_5_OF_8;
         vm.label(address(timelock), "Timelock");
         vm.label(proposer, "Gov Multisig");
 
