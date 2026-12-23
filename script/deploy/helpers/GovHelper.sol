@@ -454,7 +454,6 @@ library GovHelper {
         // ===== Stage 2: Wait for the delay =====
         // Never warps backwards: a scheduled operation may already be past its delay.
         if (!timelock.isOperationReady(opId)) {
-            vm.roll(vm.getBlockNumber() + 10);
             vm.warp(timelock.getTimestamp(opId) + 1);
         }
 
