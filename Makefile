@@ -10,11 +10,8 @@ MAKEFLAGS += --no-print-directory
 DEPLOY_SCRIPT   := script/deploy/DeployManager.s.sol
 DEPLOY_BASE     := --account deployerKey --sender $(DEPLOYER_ADDRESS) --broadcast --slow
 
-# Network used by `simulate` and `update-deployments`: mainnet (default) or base.
+# Network used by `simulate` and `update-deployments`: mainnet (default) or base, the RPC aliases in foundry.toml.
 NETWORK         ?= mainnet
-NETWORK_URL_mainnet = $(MAINNET_URL)
-NETWORK_URL_base    = $(BASE_URL)
-NETWORK_URL         = $(NETWORK_URL_$(NETWORK))
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                 COMPILERS                                    ║
@@ -200,16 +197,10 @@ deploy-testnet:
 # ║                                 SIMULATE                                     ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
-# Stop on an unknown network or a missing RPC URL, before anything is rebuilt.
-check-network:
-	@if [ -z "$(NETWORK_URL)" ]; then \
-		echo "ERROR: NETWORK '$(NETWORK)' is not mainnet or base, or its RPC URL is not set in .env"; exit 1; \
-	fi
-
 # Simulate deployment on a fork: make simulate (mainnet) or make simulate NETWORK=base
-simulate: check-network
+simulate:
 	$(build-solc)
-	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url $(NETWORK_URL) -vvvv
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url $(NETWORK) -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                            UPDATE DEPLOYMENTS                                ║
@@ -217,10 +208,10 @@ simulate: check-network
 
 # Only reads on-chain governance state and rewrites build/deployments-<chainId>.json: no bytecode is deployed.
 # make update-deployments (mainnet) or make update-deployments NETWORK=base
-update-deployments: check-network
+update-deployments:
 	$(call fresh-out,$(SOLAR))
 	forge build --use $(SOLAR)
-	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url $(NETWORK_URL) -vvvv
+	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url $(NETWORK) -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  VERIFY                                      ║
@@ -261,5 +252,5 @@ frame:
 
 .PHONY: test test-base test-unit test-fork test-fork-base test-smoke test-smoke-base test-invariants \
         coverage coverage-html gas snapshot \
-        deploy-mainnet deploy-base deploy-local deploy-testnet simulate check-network \
+        deploy-mainnet deploy-base deploy-local deploy-testnet simulate \
         update-deployments match clean clean-crytic clean-all install frame
