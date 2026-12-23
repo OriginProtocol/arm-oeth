@@ -231,10 +231,18 @@ frame:
 	}'
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
+# ║                                  CHECKS                                      ║
+# ╚══════════════════════════════════════════════════════════════════════════════╝
+
+check-repo:
+	python3 scripts/check_repo.py --check-docs
+	python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+# ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  PHONY                                       ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
 .PHONY: test test-base test-unit test-fork test-smoke test-invariants \
         coverage coverage-html gas snapshot \
         deploy-mainnet deploy-local deploy-testnet simulate \
-        update-deployments match clean clean-crytic clean-all install frame
+        update-deployments match clean clean-crytic clean-all install frame check-repo

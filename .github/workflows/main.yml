@@ -61,6 +61,9 @@ jobs:
       - name: Run Linter
         run: forge fmt --check
 
+      - name: Run Repo Checks
+        run: python3 scripts/check_repo.py --check-docs && python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - name: Compile all contracts (Solar) and ensure contract sizes are within limits (solc)
         # Two builds side by side, each in its own output directory:
         #   - Solar compiles everything (tests, scripts and contracts). Its output is printed at the end.
