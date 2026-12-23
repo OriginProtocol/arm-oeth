@@ -11,7 +11,7 @@ Automated Redemption Manager (ARM) by Origin Protocol. Solidity smart contracts 
 - **EthenaARM** - sUSDe/USDe on Ethereum
 - **OriginARM** - OETH/WETH on Ethereum (the OS/wS ARM on Sonic is retired)
 
-**Networks:** Ethereum mainnet and Base. Base has no ARM yet. To add a network, follow `docs/ADDING_A_NETWORK.md`.
+**Networks:** Ethereum mainnet and Base. Base has no ARM yet.
 
 ## Build & Test Commands
 

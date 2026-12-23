@@ -279,10 +279,6 @@ make simulate NETWORK=base
 make deploy-base
 ```
 
-### Other networks
-
-See [Adding a network](docs/ADDING_A_NETWORK.md).
-
 ## Contract Verification
 
 ## Contract Verification

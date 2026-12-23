@@ -71,8 +71,6 @@ Place the file in the correct network folder:
 
 Names must be unique across both folders: DeployManager cannot load a script whose file name exists twice.
 
-To add another network, see [ADDING_A_NETWORK.md](../../docs/ADDING_A_NETWORK.md).
-
 ### Minimal template
 
 ```solidity

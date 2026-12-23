@@ -725,7 +725,7 @@ Invariant test intensity is controlled by the `FOUNDRY_PROFILE` environment vari
 
 9. **Historical fork replay** — Set `FORK_BLOCK_NUMBER_MAINNET` to a historical block and the framework will only replay deployments that existed at that point, skipping future ones.
 
-10. **Adding a new chain** — See [docs/ADDING_A_NETWORK.md](../../docs/ADDING_A_NETWORK.md).
+10. **Adding a new chain** — Add the chain ID → name mapping in `Base.s.sol`'s constructor, create a new directory under `script/deploy/`, and add the chain ID routing in `DeployManager.run()`.
 
 11. **Use descriptive contract names** — Names like `LIDO_ARM_IMPL` are clearer than `IMPL_V2`.
 
