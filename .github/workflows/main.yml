@@ -99,10 +99,17 @@ jobs:
   # action). If they fail there they run again on the latest block, so a deployment newer than the pinned block
   # cannot fail a pull request. The nightly run always uses the latest block.
   fork-tests:
-    name: Fork Tests
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Fork Tests, chain: mainnet, paths: "--mp 'test/fork/**' --nmp 'test/fork/base/**'" }
+          - { name: Fork Tests (Base), chain: base, paths: "--mp 'test/fork/base/**'" }
     env:
       MAINNET_URL: ${{ secrets.MAINNET_URL }}
+      BASE_URL: ${{ secrets.BASE_URL }}
     steps:
       - *checkout
       - *setup
@@ -111,13 +118,21 @@ jobs:
         uses: ./.github/actions/fork-test
         with:
           suite: fork
-          run: forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/fork/**'
+          chain: ${{ matrix.chain }}
+          run: forge test --use "$SOLAR" --summary --fail-fast --show-progress ${{ matrix.paths }}
 
   smoke-tests:
-    name: Smoke Tests
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Smoke Tests, chain: mainnet, paths: "--mp 'test/smoke/**' --nmp 'test/smoke/base/**'" }
+          - { name: Smoke Tests (Base), chain: base, paths: "--mp 'test/smoke/base/**'" }
     env:
       MAINNET_URL: ${{ secrets.MAINNET_URL }}
+      BASE_URL: ${{ secrets.BASE_URL }}
       # Isolation off: on forge 1.10.1 and later, the deployment of script 046 runs out of gas under isolate mode.
       FOUNDRY_ISOLATE: 'false'
     steps:
@@ -128,10 +143,11 @@ jobs:
         uses: ./.github/actions/fork-test
         with:
           suite: smoke
+          chain: ${{ matrix.chain }}
           # The smoke tests deploy the script artifacts from out/, so the scripts are built first.
           run: |
             forge build --use "$SOLAR" script
-            forge test --use "$SOLAR" --summary --fail-fast --show-progress --mp 'test/smoke/**'
+            forge test --use "$SOLAR" --summary --fail-fast --show-progress ${{ matrix.paths }}
 
   # ╔══════════════════════════════════════════════════════════════════════════════╗
   # ║                              INVARIANT TESTS                                 ║

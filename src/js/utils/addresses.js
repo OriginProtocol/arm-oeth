@@ -62,6 +62,13 @@ addresses.mainnet.FluidDexResolver =
 addresses.mainnet.FluidWstEthEthPool =
   "0x0B1a513ee24972DAEf112bC777a5610d4325C9e7";
 
+// Base
+addresses.base = {};
+addresses.base.WETH = "0x4200000000000000000000000000000000000006";
+addresses.base.OETHb = "0xDBFeFD2e8460a6Ee4955A68582F85708BAEA60A3";
+addresses.base.wOETHb = "0x7FcD174E80f264448ebeE8c88a7C4476AAF58Ea6";
+addresses.base.OETHbVault = "0x98a0CbeF61bD2D21435f433bE4CD42B56B38CC93";
+
 // Sonic
 addresses.sonic = {};
 addresses.sonic.WS = "0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38";

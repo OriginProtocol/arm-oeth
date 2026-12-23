@@ -70,6 +70,25 @@ library Mainnet {
     address public constant PAXOS_RECIPIENT = 0x000000000000000000000000000000000000dEaD;
 }
 
+library Base {
+    // Governance, Multisig and EOAs
+    address public constant TIMELOCK = 0xf817cb3092179083c48c014688D98B72fB61464f;
+    address public constant MULTISIG_2_OF_8 = 0x4FF1b9D9ba8558F5EAfCec096318eA0d8b541971;
+    address public constant MULTISIG_5_OF_8 = 0x92A19381444A001d62cE67BaFF066fA1111d7202;
+    // Fee Safe that hosts the BaseFeeBridgeModule from origin-dollar.
+    // The FeeSplitter only exists on Ethereum: never use its address as a fee collector on Base.
+    address public constant BUYBACK_OPERATOR = 0xBB077E716A5f1F1B63ed5244eBFf5214E50fec8c;
+    address public constant ARM_TALOS_RELAYER = 0x739212d5bAfE6AAC8Be49a60B7d003bD41DBf38b;
+
+    // Tokens
+    address public constant WETH = 0x4200000000000000000000000000000000000006;
+    address public constant OETHB = 0xDBFeFD2e8460a6Ee4955A68582F85708BAEA60A3;
+    address public constant WOETHB = 0x7FcD174E80f264448ebeE8c88a7C4476AAF58Ea6;
+
+    // Origin
+    address public constant OETHB_VAULT = 0x98a0CbeF61bD2D21435f433bE4CD42B56B38CC93;
+}
+
 library Holesky {
     // Multisig and EOAs
     address public constant INITIAL_DEPLOYER = 0x1b94CA50D3Ad9f8368851F8526132272d1a5028C;

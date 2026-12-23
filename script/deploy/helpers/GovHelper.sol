@@ -9,7 +9,7 @@ import {Logger} from "script/deploy/helpers/Logger.sol";
 import {GovAction, GovProposal} from "script/deploy/helpers/DeploymentTypes.sol";
 
 // Utils
-import {Mainnet} from "src/contracts/utils/Addresses.sol";
+import {Base, Mainnet} from "src/contracts/utils/Addresses.sol";
 
 /// @title GovHelper
 /// @notice Library for building, encoding, and simulating governance proposals.
@@ -30,6 +30,10 @@ import {Mainnet} from "src/contracts/utils/Addresses.sol";
 ///      The library handles two modes:
 ///      - Real deployment: Outputs proposal calldata for manual submission
 ///      - Fork testing: Simulates full proposal lifecycle (create → vote → queue → execute)
+///
+///      The governance contract depends on the chain:
+///      - Ethereum: Governor, propose → vote → queue → execute
+///      - Base: TimelockController, schedule → wait → execute, sent by the 5/8 multisig
 library GovHelper {
     using Logger for bool;
 
@@ -39,7 +43,50 @@ library GovHelper {
     /// @dev Used for fork manipulation (vm.prank, vm.roll, vm.warp) during simulation.
     Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
+    /// @notice Chain ID of Ethereum Mainnet, governed by the Governor.
+    uint256 internal constant MAINNET_CHAIN_ID = 1;
+
+    /// @notice Chain ID of Base, governed by a TimelockController.
+    uint256 internal constant BASE_CHAIN_ID = 8453;
+
+    /// @notice Timelock operations never depend on another operation.
+    bytes32 internal constant NO_PREDECESSOR = bytes32(0);
+
+    // ==================== Chain Selection ==================== //
+
+    /// @notice Whether the current chain is governed by a TimelockController instead of the Governor.
+    /// @dev Reverts on a chain without a known governance contract.
+    /// @return True on a timelock chain (Base), false on Ethereum Mainnet
+    function usesTimelock() internal view returns (bool) {
+        if (block.chainid == MAINNET_CHAIN_ID) return false;
+        if (block.chainid == BASE_CHAIN_ID) return true;
+        revert("Unsupported governance chain");
+    }
+
     // ==================== Proposal ID Calculation ==================== //
+
+    /// @notice Computes the governance identifier used on the current chain.
+    /// @param prop The governance proposal to compute the identifier for
+    /// @return The Governor proposal ID, or the timelock operation ID on a timelock chain
+    function governanceId(GovProposal memory prop) internal view returns (uint256) {
+        return usesTimelock() ? uint256(operationId(prop)) : id(prop);
+    }
+
+    /// @notice Computes the TimelockController operation ID, like its `hashOperationBatch()`.
+    /// @param prop The governance proposal to compute the ID for
+    /// @return The operation ID
+    function operationId(GovProposal memory prop) internal pure returns (bytes32) {
+        (address[] memory targets, uint256[] memory values,,, bytes[] memory calldatas) = getParams(prop);
+
+        return keccak256(abi.encode(targets, values, calldatas, NO_PREDECESSOR, _salt(prop)));
+    }
+
+    /// @notice Derives the timelock salt from the description, so that the same actions can be proposed again.
+    /// @param prop The governance proposal
+    /// @return The hash of the description
+    function _salt(GovProposal memory prop) private pure returns (bytes32) {
+        return keccak256(bytes(prop.description));
+    }
 
     /// @notice Computes the unique proposal ID matching the on-chain governance contract.
     /// @dev The ID is calculated as: keccak256(abi.encode(targets, values, calldatas, descriptionHash))
@@ -161,22 +208,74 @@ library GovHelper {
         );
     }
 
+    /// @notice Generates the calldata that schedules a proposal on the timelock.
+    /// @param prop The proposal to generate calldata for
+    /// @param delay Seconds before the operation can be executed, at least the timelock's minimum delay.
+    ///        For example, `172800 = 2 days`
+    /// @return The encoded scheduleBatch() function call
+    function getScheduleCalldata(GovProposal memory prop, uint256 delay) internal pure returns (bytes memory) {
+        (address[] memory targets, uint256[] memory values,,, bytes[] memory calldatas) = getParams(prop);
+
+        return abi.encodeCall(
+            ITimelockController.scheduleBatch, (targets, values, calldatas, NO_PREDECESSOR, _salt(prop), delay)
+        );
+    }
+
+    /// @notice Generates the calldata that executes a scheduled proposal on the timelock.
+    /// @param prop The proposal to generate calldata for
+    /// @return The encoded executeBatch() function call
+    function getExecuteCalldata(GovProposal memory prop) internal pure returns (bytes memory) {
+        (address[] memory targets, uint256[] memory values,,, bytes[] memory calldatas) = getParams(prop);
+
+        return
+            abi.encodeCall(ITimelockController.executeBatch, (targets, values, calldatas, NO_PREDECESSOR, _salt(prop)));
+    }
+
     // ==================== Real Deployment Output ==================== //
 
     /// @notice Logs proposal data for manual submission during real deployments.
     /// @dev Used when state is REAL_DEPLOYING to output calldata for off-chain submission.
-    ///      Reverts if the proposal already exists on-chain.
+    ///      Only logs the calls that are still to be sent.
     /// @param log Whether logging is enabled
     /// @param prop The proposal to log calldata for
     function logProposalData(bool log, GovProposal memory prop) internal view {
+        if (usesTimelock()) {
+            _logTimelockData(log, prop);
+            return;
+        }
+
         IGovernance governance = IGovernance(Mainnet.GOVERNANCE);
 
-        // Ensure proposal doesn't already exist
-        require(governance.proposalSnapshot(id(prop)) == 0, "Proposal already exists");
+        // A submitted proposal can stay pending for days, and must not block other deployments
+        if (governance.proposalSnapshot(id(prop)) != 0) {
+            log.success("Proposal already submitted");
+            return;
+        }
 
         // Output the proposal calldata for manual submission
         log.logGovProposalHeader();
         log.logCalldata(address(governance), getProposeCalldata(prop));
+    }
+
+    /// @notice Logs the timelock calls left to send for a proposal: schedule and execute, or execute only.
+    /// @param log Whether logging is enabled
+    /// @param prop The proposal to log calldata for
+    function _logTimelockData(bool log, GovProposal memory prop) private view {
+        ITimelockController timelock = ITimelockController(Base.TIMELOCK);
+        bytes32 opId = operationId(prop);
+
+        if (timelock.isOperationDone(opId)) {
+            log.success("Timelock operation already executed");
+            return;
+        }
+
+        log.logGovProposalHeader();
+        if (!timelock.isOperation(opId)) {
+            log.info("1. Schedule, sent by the 5/8 multisig:");
+            log.logCalldata(address(timelock), getScheduleCalldata(prop, timelock.getMinDelay()));
+        }
+        log.info("2. Execute, once the timelock delay has passed:");
+        log.logCalldata(address(timelock), getExecuteCalldata(prop));
     }
 
     // ==================== Fork Simulation ==================== //
@@ -199,6 +298,11 @@ library GovHelper {
     /// @param log Whether logging is enabled
     /// @param prop The proposal to simulate
     function simulate(bool log, GovProposal memory prop) internal {
+        if (usesTimelock()) {
+            _simulateTimelock(log, prop);
+            return;
+        }
+
         // Allocate a separate struct before changing the description. The actions
         // are shared because simulation only reads them.
         prop = GovProposal({description: prop.description, actions: prop.actions});
@@ -319,6 +423,49 @@ library GovHelper {
             revert("Unexpected proposal state");
         }
     }
+
+    /// @notice Simulates a proposal on the timelock of a fork: schedule → wait → execute.
+    /// @dev Picks up an operation where it is on-chain: already scheduled or already executed.
+    /// @param log Whether logging is enabled
+    /// @param prop The proposal to simulate
+    function _simulateTimelock(bool log, GovProposal memory prop) private {
+        ITimelockController timelock = ITimelockController(Base.TIMELOCK);
+        address proposer = Base.MULTISIG_5_OF_8;
+        vm.label(address(timelock), "Timelock");
+        vm.label(proposer, "Gov Multisig");
+
+        bytes32 opId = operationId(prop);
+        if (timelock.isOperationDone(opId)) {
+            log.success("Timelock operation already executed");
+            return;
+        }
+
+        // ===== Stage 1: Schedule =====
+        if (!timelock.isOperation(opId)) {
+            bytes memory scheduleData = getScheduleCalldata(prop, timelock.getMinDelay());
+            log.logGovProposalHeader();
+            log.logCalldata(address(timelock), scheduleData);
+
+            log.info("Scheduling timelock operation on fork...");
+            vm.prank(proposer);
+            (bool scheduled,) = address(timelock).call(scheduleData);
+            require(scheduled, "Fail to schedule timelock operation");
+            log.success("Timelock operation scheduled");
+        }
+
+        // ===== Stage 2: Wait for the delay =====
+        // Never warps backwards: a scheduled operation may already be past its delay.
+        if (!timelock.isOperationReady(opId)) {
+            vm.warp(timelock.getTimestamp(opId) + 1);
+        }
+
+        // ===== Stage 3: Execute =====
+        log.info("Executing timelock operation on fork...");
+        vm.prank(proposer);
+        (bool executed,) = address(timelock).call(getExecuteCalldata(prop));
+        require(executed, "Fail to execute timelock operation");
+        log.success("Timelock operation executed");
+    }
 }
 
 // ==================== External Interface ==================== //
@@ -389,4 +536,83 @@ interface IGovernance {
     /// @dev Can only be called after timelock delay passes.
     /// @param proposalId The unique identifier of the proposal
     function execute(uint256 proposalId) external;
+}
+
+/// @title ITimelockController
+/// @notice Subset of the OpenZeppelin TimelockController used to govern contracts on Base.
+interface ITimelockController {
+    /// @notice Schedules a batch of calls. Requires the proposer role.
+    /// @param targets Contracts to call
+    /// @param values ETH to send with each call, in wei
+    /// @param payloads Complete calldata of each call
+    /// @param predecessor Operation that must be executed first, or 0
+    /// @param salt Distinguishes operations with identical calls
+    /// @param delay Seconds before the batch can be executed. For example, `172800 = 2 days`
+    function scheduleBatch(
+        address[] calldata targets,
+        uint256[] calldata values,
+        bytes[] calldata payloads,
+        bytes32 predecessor,
+        bytes32 salt,
+        uint256 delay
+    ) external;
+
+    /// @notice Executes a scheduled batch once its delay has passed. Requires the executor role.
+    /// @param targets Contracts to call
+    /// @param values ETH to send with each call, in wei
+    /// @param payloads Complete calldata of each call
+    /// @param predecessor Operation that must be executed first, or 0
+    /// @param salt Distinguishes operations with identical calls
+    function executeBatch(
+        address[] calldata targets,
+        uint256[] calldata values,
+        bytes[] calldata payloads,
+        bytes32 predecessor,
+        bytes32 salt
+    ) external payable;
+
+    /// @notice Computes the ID of a batch.
+    /// @param targets Contracts to call
+    /// @param values ETH to send with each call, in wei
+    /// @param payloads Complete calldata of each call
+    /// @param predecessor Operation that must be executed first, or 0
+    /// @param salt Distinguishes operations with identical calls
+    /// @return The operation ID
+    function hashOperationBatch(
+        address[] calldata targets,
+        uint256[] calldata values,
+        bytes[] calldata payloads,
+        bytes32 predecessor,
+        bytes32 salt
+    ) external pure returns (bytes32);
+
+    /// @notice Whether an operation exists: waiting, ready or executed.
+    /// @param id The operation ID
+    /// @return True if the operation was scheduled and not cancelled
+    function isOperation(bytes32 id) external view returns (bool);
+
+    /// @notice Whether an operation can be executed now.
+    /// @param id The operation ID
+    /// @return True if the delay has passed and the operation is not executed
+    function isOperationReady(bytes32 id) external view returns (bool);
+
+    /// @notice Whether an operation was executed.
+    /// @param id The operation ID
+    /// @return True if executed
+    function isOperationDone(bytes32 id) external view returns (bool);
+
+    /// @notice Returns when an operation can be executed.
+    /// @param id The operation ID
+    /// @return Unix timestamp in seconds, 0 if unknown and 1 if executed
+    function getTimestamp(bytes32 id) external view returns (uint256);
+
+    /// @notice Returns the minimum delay of new operations.
+    /// @return Delay in seconds. For example, `172800 = 2 days`
+    function getMinDelay() external view returns (uint256);
+
+    /// @notice Whether an account holds a role.
+    /// @param role The role, for example `keccak256("PROPOSER_ROLE")`
+    /// @param account The account to check
+    /// @return True if the account holds the role
+    function hasRole(bytes32 role, address account) external view returns (bool);
 }

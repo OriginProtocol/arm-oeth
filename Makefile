@@ -10,6 +10,9 @@ MAKEFLAGS += --no-print-directory
 DEPLOY_SCRIPT   := script/deploy/DeployManager.s.sol
 DEPLOY_BASE     := --account deployerKey --sender $(DEPLOYER_ADDRESS) --broadcast --slow
 
+# Network used by `simulate` and `update-deployments`: mainnet (default) or base, the RPC aliases in foundry.toml.
+NETWORK         ?= mainnet
+
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                 COMPILERS                                    ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
@@ -106,11 +109,19 @@ test-unit:
 test-fork:
 	FOUNDRY_MATCH_PATH='test/fork/**' $(MAKE) test-base
 
+test-fork-base:
+	FOUNDRY_MATCH_PATH='test/fork/base/**' $(MAKE) test-base
+
 # Isolation off: on forge 1.10.1 and later, the deployment of script 046 runs out of gas under isolate mode.
 test-smoke:
 	$(call fresh-out,$(SOLAR))
 	forge build --use $(SOLAR)
 	FOUNDRY_ISOLATE=false FOUNDRY_MATCH_PATH='test/smoke/**' $(MAKE) test-base
+
+test-smoke-base:
+	$(call fresh-out,$(SOLAR))
+	forge build --use $(SOLAR)
+	FOUNDRY_ISOLATE=false FOUNDRY_MATCH_PATH='test/smoke/base/**' $(MAKE) test-base
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                              INVARIANT TESTS                                 ║
@@ -170,6 +181,10 @@ deploy-mainnet:
 	$(build-solc)
 	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(MAINNET_URL) $(DEPLOY_BASE) --verify -vvvv
 
+deploy-base:
+	$(build-solc)
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(BASE_URL) $(DEPLOY_BASE) --verify -vvvv
+
 deploy-local:
 	$(build-solc)
 	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --rpc-url $(LOCAL_URL) $(DEPLOY_BASE) -vvvv
@@ -182,20 +197,21 @@ deploy-testnet:
 # ║                                 SIMULATE                                     ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
-# Simulate deployment on a fork of mainnet
+# Simulate deployment on a fork: make simulate (mainnet) or make simulate NETWORK=base
 simulate:
 	$(build-solc)
-	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url $(MAINNET_URL) -vvvv
+	@forge script $(DEPLOY_SCRIPT) --use $(SOLC) --fork-url $(NETWORK) -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                            UPDATE DEPLOYMENTS                                ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
-# Only reads on-chain governance state and rewrites build/deployments-1.json: no bytecode is deployed.
+# Only reads on-chain governance state and rewrites build/deployments-<chainId>.json: no bytecode is deployed.
+# make update-deployments (mainnet) or make update-deployments NETWORK=base
 update-deployments:
 	$(call fresh-out,$(SOLAR))
 	forge build --use $(SOLAR)
-	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url $(MAINNET_URL) -vvvv
+	@forge script script/automation/UpdateGovernanceMetadata.s.sol --use $(SOLAR) --fork-url $(NETWORK) -vvvv
 
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║                                  VERIFY                                      ║
@@ -234,7 +250,7 @@ frame:
 # ║                                  PHONY                                       ║
 # ╚══════════════════════════════════════════════════════════════════════════════╝
 
-.PHONY: test test-base test-unit test-fork test-smoke test-invariants \
+.PHONY: test test-base test-unit test-fork test-fork-base test-smoke test-smoke-base test-invariants \
         coverage coverage-html gas snapshot \
-        deploy-mainnet deploy-local deploy-testnet simulate \
+        deploy-mainnet deploy-base deploy-local deploy-testnet simulate \
         update-deployments match clean clean-crytic clean-all install frame

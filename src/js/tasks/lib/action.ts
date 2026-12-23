@@ -40,6 +40,7 @@ export interface ActionDeps {
 const CHAIN_NAMES: Record<number, string> = {
   1: "mainnet",
   146: "sonic",
+  8453: "base",
   17000: "holesky",
 };
 

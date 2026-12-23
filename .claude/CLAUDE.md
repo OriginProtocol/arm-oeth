@@ -9,7 +9,9 @@ Automated Redemption Manager (ARM) by Origin Protocol. Solidity smart contracts 
 **ARM Contracts:**
 - **LidoARM** - stETH/WETH on Ethereum
 - **EthenaARM** - sUSDe/USDe on Ethereum
-- **OriginARM** - OS/wS on Sonic, OETH/WETH on Ethereum
+- **OriginARM** - OETH/WETH on Ethereum (the OS/wS ARM on Sonic is retired)
+
+**Networks:** Ethereum mainnet and Base. Base has no ARM yet.
 
 ## Build & Test Commands
 
@@ -42,8 +44,8 @@ Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check`
     pass wrongly under Solar.
 - CI reads the Foundry, Solar and solc versions from the `Makefile` (`FOUNDRY`, `SOLAR`, `SOLC`): bump them there
   and nowhere else.
-- On pull requests, CI runs the fork and smoke tests on a mainnet block pinned for about a day
-  (`FORK_BLOCK_NUMBER_MAINNET`), with the RPC responses cached, and runs them again on the latest block if they
+- On pull requests, CI runs the fork and smoke tests of each chain on a block pinned for about a day
+  (`FORK_BLOCK_NUMBER_MAINNET`, `FORK_BLOCK_NUMBER_BASE`), with the RPC responses cached, and runs them again on the latest block if they
   fail there. The nightly run always forks the latest block.
 - Smoke tests run with isolation off (`FOUNDRY_ISOLATE=false`, set by `make test-smoke`, `make test` and CI): on
   forge 1.10.1 and later, the deployment of script 046 runs out of gas under isolate mode. This is independent of the
@@ -61,7 +63,7 @@ Linting: `forge fmt --check` (Solidity), `pnpm lint` (JS), `pnpm prettier:check`
 
 ## Environment Setup
 
-Copy `.env.example` to `.env` and set `MAINNET_URL` (Ethereum RPC). Fork tests require this RPC endpoint.
+Copy `.env.example` to `.env` and set `MAINNET_URL` (Ethereum RPC) and `BASE_URL` (Base RPC). Fork tests require these RPC endpoints.
 
 ## Architecture
 
@@ -108,11 +110,13 @@ All ARMs are deployed behind `Proxy.sol` (EIP-1967) for upgradeability.
 
 ## Deployment
 
-Deployment scripts are in `script/deploy/` organized by chain (`mainnet/`). Numbered scripts (e.g. `038_DeployWETHARMScript.s.sol`) are auto-discovered and ordered by `DeployManager.s.sol`. See `script/deploy/ARCHITECTURE.md` for the full deployment framework documentation.
+Deployment scripts are in `script/deploy/` organized by chain (`mainnet/`, `base/`). Script names must be unique across chains. Governance goes through the Governor on Ethereum and the timelock on Base (`GovHelper.sol`). Numbered scripts (e.g. `038_DeployWETHARMScript.s.sol`) are auto-discovered and ordered by `DeployManager.s.sol`. See `script/deploy/ARCHITECTURE.md` for the full deployment framework documentation.
 
 ```bash
-make deploy-mainnet       # Mainnet with verification
-make simulate             # Dry run mainnet (default)
+make deploy-mainnet          # Mainnet with verification
+make deploy-base             # Base with verification
+make simulate                # Dry run mainnet (default)
+make simulate NETWORK=base   # Dry run Base
 ```
 
 ## Key Conventions
