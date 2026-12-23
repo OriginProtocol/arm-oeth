@@ -235,8 +235,7 @@ library GovHelper {
 
     /// @notice Logs proposal data for manual submission during real deployments.
     /// @dev Used when state is REAL_DEPLOYING to output calldata for off-chain submission.
-    ///      On the Governor, reverts if the proposal already exists on-chain. On a timelock, logs the
-    ///      calls that are still to be sent.
+    ///      Only logs the calls that are still to be sent.
     /// @param log Whether logging is enabled
     /// @param prop The proposal to log calldata for
     function logProposalData(bool log, GovProposal memory prop) internal view {
@@ -247,8 +246,11 @@ library GovHelper {
 
         IGovernance governance = IGovernance(Mainnet.GOVERNANCE);
 
-        // Ensure proposal doesn't already exist
-        require(governance.proposalSnapshot(id(prop)) == 0, "Proposal already exists");
+        // A submitted proposal can stay pending for days, and must not block other deployments
+        if (governance.proposalSnapshot(id(prop)) != 0) {
+            log.success("Proposal already submitted");
+            return;
+        }
 
         // Output the proposal calldata for manual submission
         log.logGovProposalHeader();

@@ -3,12 +3,23 @@ pragma solidity ^0.8.36;
 
 import {Test} from "forge-std/Test.sol";
 import {GovHelper, IGovernance} from "script/deploy/helpers/GovHelper.sol";
-import {GovAction, GovProposal} from "script/deploy/helpers/DeploymentTypes.sol";
+import {GovAction, GovProposal, State} from "script/deploy/helpers/DeploymentTypes.sol";
+import {AbstractDeployScript} from "script/deploy/helpers/AbstractDeployScript.s.sol";
+import {Resolver} from "script/deploy/helpers/Resolver.sol";
 import {Mainnet} from "contracts/utils/Addresses.sol";
 
 contract GovHelperHarness {
     function simulate(GovProposal memory proposal) external {
         GovHelper.simulate(false, proposal);
+    }
+}
+
+contract PendingProposalScript is AbstractDeployScript("PendingProposalScript") {
+    using GovHelper for GovProposal;
+
+    function _buildGovernanceProposal() internal override {
+        govProposal.setDescription("Test governance action");
+        govProposal.action(address(0x1234), "setValue(uint256)", abi.encode(uint256(42)));
     }
 }
 
@@ -124,6 +135,26 @@ contract GovHelperTest is Test {
 
         vm.expectRevert("Unsupported governance chain");
         harness.simulate(proposal);
+    }
+
+    /// @notice Simulating here would move the clock, and the next script would record a wrong tsDeployment.
+    function test_handleGovernanceProposal_realDeploymentDoesNotSimulate() public {
+        _mockExistingProposal(GovHelper.id(proposal), IGovernance.ProposalState.Pending);
+        vm.mockCall(Mainnet.GOVERNANCE, abi.encodeCall(IGovernance.votingDelay, ()), abi.encode(uint256(1)));
+        Resolver resolver = Resolver(address(uint160(uint256(keccak256("Resolver")))));
+        vm.etch(address(resolver), type(Resolver).runtimeCode);
+        resolver.setState(State.REAL_DEPLOYING);
+        PendingProposalScript script = new PendingProposalScript();
+        uint256 timestamp = vm.getBlockTimestamp();
+
+        vm.expectCall(
+            Mainnet.GOVERNANCE,
+            abi.encodePacked(bytes4(keccak256("propose(address[],uint256[],string[],bytes[],string)"))),
+            0
+        );
+        script.handleGovernanceProposal();
+
+        assertEq(vm.getBlockTimestamp(), timestamp, "Clock moved during a real deployment");
     }
 
     function _mockExistingProposal(uint256 proposalId, IGovernance.ProposalState state) internal {

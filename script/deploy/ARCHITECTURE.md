@@ -242,10 +242,10 @@ For scripts that pass the skip check, DeployManager compiles them via `vm.deploy
 | 1 | `skip() == true` | Return immediately |
 | 2 | Not in execution history | Call `deployFile.run()` (full 10-step lifecycle) |
 | 3 | In history, `proposalId == NO_GOVERNANCE` | Return (fully complete) |
-| 4 | In history, `proposalId == 0` | Call `handleGovernanceProposal()` (re-simulate) |
+| 4 | In history, `proposalId == 0` | Call `handleGovernanceProposal()` |
 | 5 | In history, `proposalId > 1`, governance not yet executed | Call `handleGovernanceProposal()` |
 
-Cases 4 and 5 handle the scenario where contracts were deployed but governance hasn't executed yet. The script rebuilds and re-simulates the proposal to verify it still works against current state.
+Cases 4 and 5 handle the scenario where contracts were deployed but governance hasn't executed yet. The script rebuilds and re-simulates the proposal to verify it still works against current state. In `REAL_DEPLOYING` mode it only outputs the calldata still to be sent: simulating would move the clock and record a wrong `tsDeployment` for the next scripts.
 
 ### The 10-Step Script Lifecycle
 
@@ -352,7 +352,7 @@ On a timelock, it schedules the operation, warps past the delay and executes it,
 ### Real Deployment Output
 
 In `REAL_DEPLOYING` mode, `GovHelper.logProposalData()`:
-1. Verifies the proposal doesn't already exist on-chain
+1. Stops if the proposal was already submitted on-chain
 2. Outputs the `propose()` calldata for manual submission to the Governor contract
 
 On a timelock, it outputs the `scheduleBatch()` and `executeBatch()` calldata. If the operation is already scheduled, it outputs `executeBatch()` only.

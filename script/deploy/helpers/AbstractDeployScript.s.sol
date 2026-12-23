@@ -297,9 +297,9 @@ abstract contract AbstractDeployScript is Base {
     function handleGovernanceProposal() external virtual {
         _buildGovernanceProposal();
 
-        // A timelock operation stays pending for days, so a real deployment can run meanwhile. Simulating it
+        // A proposal stays pending for days, so a real deployment can run meanwhile. Simulating it
         // would warp the clock of that deployment and record a wrong tsDeployment for the next scripts.
-        if (resolver.getState() == State.REAL_DEPLOYING && GovHelper.usesTimelock()) {
+        if (resolver.getState() == State.REAL_DEPLOYING) {
             GovHelper.logProposalData(true, govProposal);
             return;
         }
