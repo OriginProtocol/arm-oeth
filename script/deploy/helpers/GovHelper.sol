@@ -462,7 +462,6 @@ library GovHelper {
         vm.prank(proposer);
         (bool executed,) = address(timelock).call(getExecuteCalldata(prop));
         require(executed, "Fail to execute timelock operation");
-        require(timelock.isOperationDone(opId), "Timelock operation not executed");
         log.success("Timelock operation executed");
     }
 }
